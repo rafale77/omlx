@@ -1995,12 +1995,20 @@ private struct ExternalEngineRow: View {
                     .disabled(draftStarted)
                     .help(draftError ?? "")
                 }
-                if !vm.externalEngine.isEmpty {
-                    Popup(selection: vm.bind($vm.externalEngine, save: save),
-                          width: .controlCompact,
-                          options: engines
-                              .filter { $0.compatible || $0.id == vm.externalEngine }
-                              .map { ($0.id, $0.label) })
+                if !vm.effectiveExternalEngine.isEmpty {
+                    Popup(
+                        selection: Binding(
+                            get: { vm.effectiveExternalEngine },
+                            set: { newValue in
+                                vm.externalEngine = newValue
+                                save()
+                            }
+                        ),
+                        width: .controlCompact,
+                        options: engines
+                            .filter { $0.compatible || $0.id == vm.effectiveExternalEngine }
+                            .map { ($0.id, $0.label) }
+                    )
                 }
                 RowSwitch(isOn: Binding(
                     get: { !vm.effectiveExternalEngine.isEmpty },
