@@ -105,6 +105,26 @@ def create_model_dir(path: Path) -> bool:
     return True
 
 
+def _oxil_models_dir() -> Path | None:
+    """Directory holding Oxil's models, per the global Oxil config's active one.
+
+    The Oxil binary records the model it serves in
+    ``~/.config/oxil/config.json``; its parent is the models directory.
+    """
+    try:
+        config = json.loads(
+            (Path.home() / ".config" / "oxil" / "config.json").read_text()
+        )
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    model_dir = config.get("model_dir")
+    if not model_dir:
+        return None
+    return Path(model_dir).expanduser().parent
+
+
 def get_system_memory() -> int:
     """
     Return total system RAM in bytes.
@@ -1136,6 +1156,7 @@ class IntegrationSettings:
     oxil_max_batch_size: int | None = None
     oxil_extra_args: str = ""  # appended to `oxil-server`, shell-quoted
     oxil_auto_install: bool = False
+    oxil_scan_models_dir: bool = True  # list the dir holding Oxil's active model
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -1204,6 +1225,7 @@ class IntegrationSettings:
             "oxil_max_batch_size": self.oxil_max_batch_size,
             "oxil_extra_args": self.oxil_extra_args,
             "oxil_auto_install": self.oxil_auto_install,
+            "oxil_scan_models_dir": self.oxil_scan_models_dir,
         }
 
     @classmethod
@@ -1282,6 +1304,7 @@ class IntegrationSettings:
             oxil_max_batch_size=data.get("oxil_max_batch_size"),
             oxil_extra_args=data.get("oxil_extra_args", "") or "",
             oxil_auto_install=data.get("oxil_auto_install", False),
+            oxil_scan_models_dir=data.get("oxil_scan_models_dir", True),
         )
 
 
@@ -1813,6 +1836,12 @@ class GlobalSettings:
             # Sushi packs downloaded the way Sushi's README says
             # (~/.sushi/models/<org>/<pack>) show up without extra setup.
             add(Path.home() / ".sushi" / "models", require_exists=True)
+        if self.integrations.oxil_scan_models_dir:
+            # Oxil records the model it serves in its own config; that
+            # config's parent is where its downloaded packs live.
+            oxil_dir = _oxil_models_dir()
+            if oxil_dir is not None:
+                add(oxil_dir, require_exists=True)
 
         return effective
 

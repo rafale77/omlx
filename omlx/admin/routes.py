@@ -1285,7 +1285,10 @@ def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list
     ]
     if model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
         options.append(_sushi_engine_option(engine_pool, model_info))
-    if model_info.get("config_model_type") in OXIL_MODEL_TYPES:
+    if (
+        model_info.get("model_format") == "gguf"
+        or model_info.get("config_model_type") in OXIL_MODEL_TYPES
+    ):
         options.append(_oxil_engine_option(engine_pool, model_info))
     return options + engines
 

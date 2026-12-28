@@ -16,6 +16,9 @@ final class IntegrationsScreenVM {
         case sushiPrefillChunk, sushiMaxTokens, sushiTemperature
         case sushiPrefixCacheDisk, sushiPrefixCacheEntries, sushiPrefixCacheMem
         case sushiExtraArgs, sushiSsdBudgetGb
+        case oxilPath, oxilKvQuant, oxilMemoryCeilingGb, oxilDflash, oxilDflashDir
+        case oxilMtp, oxilSsdCacheDir, oxilNoSsdCache, oxilSsdMaxGb, oxilMaxBatchSize
+        case oxilExtraArgs, oxilAutoInstall
         case transformersEngineEnabled, latestTransformersEnabled
         case markitdownEnabled, markitdownExposeModel, markitdownMaxFileSize
         case markitdownMaxFiles, markitdownPdfProcessingEngine
@@ -75,6 +78,23 @@ final class IntegrationsScreenVM {
     var sushiPrefixCacheMem = ""
     var sushiExtraArgs = ""
     var sushiSsdBudgetGb = ""
+
+    // External engines: Oxil
+    private(set) var oxil: GlobalSettingsDTO.ExternalEngineStatus?
+    private(set) var oxilPathSetting: String = ""
+    var oxilPathDraft: String = ""
+    var editingOxilPath = false
+    var oxilKvQuant = "tq4"
+    var oxilMemoryCeilingGb = ""
+    var oxilDflash = true
+    var oxilDflashDir = ""
+    var oxilMtp = true
+    var oxilSsdCacheDir = ""
+    var oxilNoSsdCache = false
+    var oxilSsdMaxGb = ""
+    var oxilMaxBatchSize = ""
+    var oxilExtraArgs = ""
+    var oxilAutoInstall = false
 
     private(set) var transformers: GlobalSettingsDTO.TransformersStatus?
     var transformersEngineEnabled = false
@@ -327,6 +347,33 @@ final class IntegrationsScreenVM {
         }
     }
 
+    /// Show the path field when no launcher was found or the user edits it.
+    var showsOxilPathField: Bool {
+        editingOxilPath || oxil?.available != true
+    }
+
+    func beginEditingOxilPath() {
+        oxilPathDraft = oxilPathSetting.isEmpty ? (oxil?.path ?? "") : oxilPathSetting
+        editingOxilPath = true
+    }
+
+    func chooseOxilLauncher() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = String(localized: "integrations.oxil.browse.prompt",
+                              defaultValue: "Select",
+                              comment: "NSOpenPanel button label for choosing the Oxil launcher")
+        panel.message = String(localized: "integrations.oxil.browse.message",
+                               defaultValue: "Choose the oxil launcher.",
+                               comment: "NSOpenPanel message for choosing the Oxil launcher")
+        if panel.runModal() == .OK, let url = panel.url {
+            oxilPathDraft = url.path
+        }
+    }
+
     func bind<T: Equatable>(
         _ binding: Binding<T>,
         save: @escaping () -> Void
@@ -388,6 +435,18 @@ final class IntegrationsScreenVM {
                 self.sushiPrefixCacheMem   = it.sushiPrefixCacheMem ?? ""
                 self.sushiExtraArgs       = it.sushiExtraArgs ?? ""
                 self.sushiSsdBudgetGb      = Self.numberText(it.sushiSsdBudgetGb)
+                self.oxilPathSetting     = it.oxilPath ?? ""
+                self.oxilKvQuant        = it.oxilKvQuant ?? "tq4"
+                self.oxilMemoryCeilingGb   = Self.numberText(it.oxilMemoryCeilingGb.map { Double($0) })
+                self.oxilDflash        = it.oxilDflash ?? true
+                self.oxilDflashDir       = it.oxilDflashDir ?? ""
+                self.oxilMtp          = it.oxilMtp ?? true
+                self.oxilSsdCacheDir     = it.oxilSsdCacheDir ?? ""
+                self.oxilNoSsdCache     = it.oxilNoSsdCache ?? false
+                self.oxilSsdMaxGb         = Self.numberText(it.oxilSsdMaxGb.map { Double($0) })
+                self.oxilMaxBatchSize     = Self.numberText(it.oxilMaxBatchSize.map { Double($0) })
+                self.oxilExtraArgs       = it.oxilExtraArgs ?? ""
+                self.oxilAutoInstall   = it.oxilAutoInstall ?? false
                 self.transformersEngineEnabled = it.transformersEngineEnabled ?? false
                 self.latestTransformersEnabled = it.latestTransformersEnabled ?? false
             }
@@ -413,6 +472,7 @@ final class IntegrationsScreenVM {
             self.webSearchLoaded = webSearch
             self.splash = settings.externalEngines?.splash
             self.sushi = settings.externalEngines?.sushi
+            self.oxil = settings.externalEngines?.oxil
             self.transformers = settings.externalEngines?.transformers
             if let mcp = settings.mcp {
                 let path = mcp.configPath ?? ""
@@ -529,6 +589,39 @@ final class IntegrationsScreenVM {
                 self.lastError = Self.numericFieldError; return
             }
             patch.sushiSsdBudgetGb = v
+        case .oxilPath:
+            patch.oxilPath = Self.trimmed(oxilPathDraft)
+        case .oxilKvQuant:
+            patch.oxilKvQuant = oxilKvQuant
+        case .oxilMemoryCeilingGb:
+            guard let v = Self.intPatch(oxilMemoryCeilingGb, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilMemoryCeilingGb = v
+        case .oxilDflash:
+            patch.oxilDflash = oxilDflash
+        case .oxilDflashDir:
+            patch.oxilDflashDir = oxilDflashDir
+        case .oxilMtp:
+            patch.oxilMtp = oxilMtp
+        case .oxilSsdCacheDir:
+            patch.oxilSsdCacheDir = oxilSsdCacheDir
+        case .oxilNoSsdCache:
+            patch.oxilNoSsdCache = oxilNoSsdCache
+        case .oxilSsdMaxGb:
+            guard let v = Self.intPatch(oxilSsdMaxGb, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilSsdMaxGb = v
+        case .oxilMaxBatchSize:
+            guard let v = Self.intPatch(oxilMaxBatchSize, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilMaxBatchSize = v
+        case .oxilExtraArgs:
+            patch.oxilExtraArgs = oxilExtraArgs
+        case .oxilAutoInstall:
+            patch.oxilAutoInstall = oxilAutoInstall
         case .markitdownEnabled:
             guard !isSavingMarkitdownVisibility, markitdownEnabled != markitdownLoaded.enabled else { return }
             patch.markitdownEnabled = markitdownEnabled
@@ -581,6 +674,9 @@ final class IntegrationsScreenVM {
                 await load(client: client)
             case .sushiPath:
                 self.editingSushiPath = false
+                await load(client: client)
+            case .oxilPath:
+                self.editingOxilPath = false
                 await load(client: client)
             case .splashLimits:
                 self.splashLimitsLoaded = (Self.trimmed(splashMaxMemoryGb), Self.trimmed(splashSsdCacheGb),

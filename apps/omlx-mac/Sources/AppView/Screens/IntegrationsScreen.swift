@@ -19,6 +19,7 @@ struct IntegrationsScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             ExternalEnginesSection(vm: vm, client: services.client)
             SushiEngineSection(vm: vm, client: services.client)
+            OxilEngineSection(vm: vm, client: services.client)
             TransformersEngineSection(vm: vm, client: services.client)
             MarkItDownSection(vm: vm, client: services.client)
             WebSearchSection(vm: vm, client: services.client)
@@ -526,6 +527,243 @@ private struct SushiEngineSection: View {
             }
 
             let running = vm.sushi?.models ?? []
+            ForEach(Array(running.enumerated()), id: \.element.id) { index, model in
+                Row(label: model.id,
+                    sublabel: model.logPath,
+                    isLast: index == running.count - 1) {
+                    let used = UInt64(max(0, model.memoryBytes ?? 0))
+                    let budget = UInt64(max(0, model.memoryBudgetBytes ?? 0))
+                    Text("\(SystemMetricsPoller.formatBytesAsGiB(used)) / \(SystemMetricsPoller.formatBytesAsGiB(budget)) GB")
+                        .font(.omlxMono(DesignTokens.FontSize.subheadline))
+                        .foregroundStyle(theme.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Oxil engine
+
+private struct OxilEngineSection: View {
+    @Bindable var vm: IntegrationsScreenVM
+    let client: OMLXClient
+
+    @Environment(\.omlxTheme) private var theme
+
+    var body: some View {
+        SectionHeader(
+            String(localized: "integrations.oxil.binary",
+                   defaultValue: "Oxil",
+                   comment: "Row label for the Oxil launcher"),
+            subtitle: vm.oxil?.available == true
+                ? String(localized: "integrations.oxil.binary.sub",
+                         defaultValue: "Path to the oxil launcher.",
+                         comment: "Sublabel for the Oxil launcher path field")
+                : (vm.oxil?.reason ?? "")
+        )
+
+        ListGroup {
+            if vm.showsOxilPathField {
+                Row(
+                    label: String(localized: "integrations.oxil.binary",
+                                  defaultValue: "Oxil",
+                                  comment: "Row label for the Oxil launcher"),
+                    sublabel: vm.oxil?.available == true
+                        ? String(localized: "integrations.oxil.binary.sub",
+                                 defaultValue: "Path to the oxil launcher.",
+                                 comment: "Sublabel for the Oxil launcher path field")
+                        : (vm.oxil?.reason ?? "")
+                ) {
+                    VStack(alignment: .trailing, spacing: 7) {
+                        HStack(spacing: 7) {
+                            TextInput(text: $vm.oxilPathDraft,
+                                      placeholder: "/opt/homebrew/bin/oxil",
+                                      mono: true,
+                                      width: .controlMedium)
+                            Button {
+                                vm.chooseOxilLauncher()
+                            } label: {
+                                Image(systemName: "folder")
+                            }
+                            .buttonStyle(.omlx(.plain, size: .small))
+                            .help(String(localized: "integrations.oxil.browse.help",
+                                         defaultValue: "Choose launcher",
+                                         comment: "Tooltip for choosing the Oxil launcher"))
+                        }
+                        HStack(spacing: 7) {
+                            Button(String(localized: "integrations.oxil.apply",
+                                          defaultValue: "Apply",
+                                          comment: "Apply button for the Oxil launcher path")) {
+                                Task { await vm.save(.oxilPath, client: client) }
+                            }
+                            .buttonStyle(.omlx(.primary, size: .small))
+                            .disabled(vm.oxilPathDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if !vm.oxilPathSetting.isEmpty {
+                                Button(String(localized: "integrations.oxil.use_auto",
+                                              defaultValue: "Use automatic",
+                                              comment: "Button that clears the Oxil path so the server detects the launcher")) {
+                                    vm.oxilPathDraft = ""
+                                    Task { await vm.save(.oxilPath, client: client) }
+                                }
+                                .buttonStyle(.omlx(.normal, size: .small))
+                            }
+                            if vm.editingOxilPath {
+                                Button(String(localized: "integrations.oxil.cancel",
+                                              defaultValue: "Cancel",
+                                              comment: "Cancel editing the Oxil launcher path")) {
+                                    vm.editingOxilPath = false
+                                }
+                                .buttonStyle(.omlx(.plain, size: .small))
+                            }
+                        }
+                        .fixedSize()
+                    }
+                }
+            } else if let oxil = vm.oxil {
+                Row(
+                    label: String(localized: "integrations.oxil.binary",
+                                  defaultValue: "Oxil",
+                                  comment: "Row label for the Oxil launcher"),
+                    sublabel: oxil.path ?? ""
+                ) {
+                    HStack(spacing: 7) {
+                        StatusPill(status: .custom(
+                            color: theme.greenDot,
+                            label: "\(oxil.label ?? "Oxil") \(oxil.version ?? "")",
+                            fillBg: true
+                        ))
+                        .help(oxil.autoDetected == true
+                              ? String(localized: "integrations.oxil.detected",
+                                       defaultValue: "Found automatically",
+                                       comment: "Tooltip when the Oxil launcher was detected")
+                              : String(localized: "integrations.oxil.configured",
+                                       defaultValue: "Set by path",
+                                       comment: "Tooltip when the Oxil launcher path was set by the user"))
+                        Button(String(localized: "integrations.oxil.change",
+                                      defaultValue: "Change",
+                                      comment: "Button to edit the detected Oxil launcher path")) {
+                            vm.beginEditingOxilPath()
+                        }
+                        .buttonStyle(.omlx(.normal, size: .small))
+                    }
+                }
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.kv_quant",
+                              defaultValue: "KV cache precision",
+                              comment: "Row label for the Oxil KV cache precision"),
+                sublabel: String(localized: "integrations.oxil.param.kv_quant.sub",
+                                 defaultValue: "tq4 is 4-bit quantization. bf16 is higher precision but uses more memory.",
+                                 comment: "Sublabel for the Oxil KV cache precision")) {
+                Popup(selection: vm.bind($vm.oxilKvQuant, save: {
+                    Task { await vm.save(.oxilKvQuant, client: client) }
+                }), width: .controlCompact, options: [
+                    ("tq4", "tq4"), ("bf16", "bf16")
+                ])
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.memory_ceiling",
+                              defaultValue: "Memory limit",
+                              comment: "Row label for the Oxil memory limit"),
+                sublabel: String(localized: "integrations.oxil.param.memory_ceiling.sub",
+                                 defaultValue: "GB to allocate for the model's context window. Empty uses the default.",
+                                 comment: "Sublabel for the Oxil memory limit")) {
+                TextInput(text: $vm.oxilMemoryCeilingGb,
+                          placeholder: "Auto",
+                          suffix: "GB",
+                          width: .controlNarrow)
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.dflash",
+                              defaultValue: "Dynamic flash",
+                              comment: "Row label for the Oxil dynamic flash"),
+                sublabel: String(localized: "integrations.oxil.param.dflash.sub",
+                                 defaultValue: "Speeds up decoding with dynamic flash attention. Requires a model that supports it.",
+                                 comment: "Sublabel for the Oxil dynamic flash")) {
+                RowSwitch(isOn: vm.bind($vm.oxilDflash, save: {
+                    Task { await vm.save(.oxilDflash, client: client) }
+                }))
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.dflash_dir",
+                              defaultValue: "Dynamic flash directory",
+                              comment: "Row label for the Oxil dynamic flash directory"),
+                sublabel: String(localized: "integrations.oxil.param.dflash_dir.sub",
+                                 defaultValue: "Directory for dynamic flash attention. Empty uses the default.",
+                                 comment: "Sublabel for the Oxil dynamic flash directory")) {
+                TextInput(text: $vm.oxilDflashDir,
+                          placeholder: "Auto",
+                          width: .controlNarrow)
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.mtp",
+                              defaultValue: "Multi-token prediction",
+                              comment: "Row label for the Oxil multi-token prediction"),
+                sublabel: String(localized: "integrations.oxil.param.mtp.sub",
+                                 defaultValue: "Speeds up decoding with multi-token prediction. Requires a model that supports it.",
+                                 comment: "Sublabel for the Oxil multi-token prediction")) {
+                RowSwitch(isOn: vm.bind($vm.oxilMtp, save: {
+                    Task { await vm.save(.oxilMtp, client: client) }
+                }))
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.ssd_cache_dir",
+                              defaultValue: "SSD cache directory",
+                              comment: "Row label for the Oxil SSD cache directory"),
+                sublabel: String(localized: "integrations.oxil.param.ssd_cache_dir.sub",
+                                 defaultValue: "Directory for the SSD cache. Empty uses the default.",
+                                 comment: "Sublabel for the Oxil SSD cache directory")) {
+                TextInput(text: $vm.oxilSsdCacheDir,
+                          placeholder: "Auto",
+                          width: .controlNarrow)
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.no_ssd_cache",
+                              defaultValue: "Disable SSD cache",
+                              comment: "Row label for the Oxil disable SSD cache"),
+                sublabel: String(localized: "integrations.oxil.param.no_ssd_cache.sub",
+                                 defaultValue: "Turns off the SSD cache. Everything stays in memory.",
+                                 comment: "Sublabel for the Oxil disable SSD cache")) {
+                RowSwitch(isOn: vm.bind($vm.oxilNoSsdCache, save: {
+                    Task { await vm.save(.oxilNoSsdCache, client: client) }
+                }))
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.ssd_max_gb",
+                              defaultValue: "SSD cache",
+                              comment: "Row label for the Oxil SSD cache size"),
+                sublabel: String(localized: "integrations.oxil.param.ssd_max_gb.sub",
+                                 defaultValue: "GB for Oxil's SSD cache. Empty uses the default.",
+                                 comment: "Sublabel for the Oxil SSD cache size")) {
+                TextInput(text: $vm.oxilSsdMaxGb,
+                          placeholder: "Auto",
+                          suffix: "GB",
+                          width: .controlNarrow)
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.max_batch",
+                              defaultValue: "Max batch size",
+                              comment: "Row label for the Oxil max batch size"),
+                sublabel: String(localized: "integrations.oxil.param.max_batch.sub",
+                                 defaultValue: "Maximum number of concurrent requests. Empty uses the default.",
+                                 comment: "Sublabel for the Oxil max batch size")) {
+                TextInput(text: $vm.oxilMaxBatchSize,
+                          placeholder: "Auto",
+                          width: .controlNarrow)
+            }
+
+            Row(label: String(localized: "integrations.oxil.param.extra_args",
+                              defaultValue: "Extra arguments",
+                              comment: "Row label for the Oxil extra arguments"),
+                sublabel: String(localized: "integrations.oxil.param.extra_args.sub",
+                                 defaultValue: "Additional arguments passed to the oxil command line.",
+                                 comment: "Sublabel for the Oxil extra arguments")) {
+                TextInput(text: $vm.oxilExtraArgs,
+                          placeholder: "Auto",
+                          width: .controlNarrow)
+            }
+
+            let running = vm.oxil?.models ?? []
             ForEach(Array(running.enumerated()), id: \.element.id) { index, model in
                 Row(label: model.id,
                     sublabel: model.logPath,

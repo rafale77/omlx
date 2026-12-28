@@ -1357,6 +1357,8 @@ class TestGlobalSettings:
 
         settings = GlobalSettings(base_path=tmp_path / "omlx")
         settings.model.model_dirs = [str(primary), str(additional)]
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
 
         assert settings.get_effective_model_dirs() == [
             primary.resolve(),
@@ -1375,6 +1377,8 @@ class TestGlobalSettings:
         monkeypatch.delenv("HF_HUB_CACHE", raising=False)
         monkeypatch.setenv(variable, str(loop))
         settings = GlobalSettings(base_path=tmp_path / "omlx")
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
 
         for _ in range(2):
             assert settings.get_effective_model_dirs() == [
@@ -1401,6 +1405,8 @@ class TestGlobalSettings:
         settings = GlobalSettings(base_path=tmp_path / "omlx")
         settings.model.model_dirs = [str(primary)]
         settings.huggingface.hf_cache_enabled = False
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
 
         assert settings.get_effective_model_dirs() == [primary.resolve()]
 

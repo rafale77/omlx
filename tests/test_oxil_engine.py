@@ -357,3 +357,18 @@ def test_pool_and_admin_routing(fake_oxil, oxil_model):
     options = admin_routes._external_engines_for_model(fake_pool, model_info, None)
     assert [option["id"] for option in options] == ["oxil"]
     assert options[0]["compatible"] is True
+
+
+def test_oxil_models_dir_is_scanned(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    models_dir = tmp_path / "oxil-models"
+    active = models_dir / "active-pack"
+    active.mkdir(parents=True)
+    config_dir = tmp_path / ".config" / "oxil"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.json").write_text(json.dumps({"model_dir": str(active)}))
+    settings = GlobalSettings(base_path=tmp_path / ".omlx")
+    dirs = settings.get_effective_model_dirs()
+    assert models_dir.resolve() in dirs
+    settings.integrations.oxil_scan_models_dir = False
+    assert models_dir.resolve() not in settings.get_effective_model_dirs()

@@ -56,8 +56,7 @@ OXIL_INSTALL_HINT = (
 OXIL_INSTALL_DIR = Path.home() / ".omlx" / "bin" / "oxil-macos-arm64"
 OXIL_RELEASE_API_URL = "https://api.github.com/repos/zach0028/oxil/releases/latest"
 
-# OXIL reads MLX Qwen4 checkpoints, native and MLX Mistral 5 checkpoints, and
-# the Universal Transformer families.  GGUF is deliberately not supported.
+# OXIL reads MLX, native, Universal Transformer, and GGUF checkpoints.
 OXIL_QWEN4_MODEL_TYPES = frozenset({"qwen4_moe", "qwen4_moe_text"})
 OXIL_MISTRAL5_MODEL_TYPES = frozenset({"mistral5", "mistral_large5"})
 OXIL_UNIVERSAL_MODEL_TYPES = frozenset(
@@ -336,6 +335,8 @@ def oxil_family(model_type: str, config: dict[str, Any]) -> str | None:
     """Map a checkpoint architecture to OXIL's serving family."""
     if config.get("dflash_config") is not None:
         return None
+    if model_type == "gguf" or config.get("omlx_gguf") is not None:
+        return "gguf"
     if model_type in OXIL_QWEN4_MODEL_TYPES:
         return "qwen4"
     if model_type in OXIL_MISTRAL5_MODEL_TYPES:
@@ -384,13 +385,9 @@ def resolve_oxil_target(
 ) -> tuple[OxilTarget | None, str]:
     """Check whether OXIL can serve ``model_path`` and find its binary."""
     path = Path(model_path).expanduser()
-    if path.suffix.lower() == ".gguf":
-        return None, "OXIL does not support GGUF checkpoints"
     config = read_oxil_config(path)
     if config is None:
         return None, "failed to read config.json or params.json"
-    if config.get("omlx_gguf") is not None:
-        return None, "OXIL does not support GGUF checkpoints"
     model_type = oxil_model_type(config)
     family = oxil_family(model_type, config)
     if family is None:
@@ -405,13 +402,24 @@ def resolve_oxil_target(
 def _weights_bytes(path: Path) -> int:
     if path.is_file():
         return path.stat().st_size
+    config = read_oxil_config(path) or {}
+    source = config.get("omlx_gguf")
+    if source is not None:
+        names = list(source.get("parts") or [])
+        names += (source.get("projectors") or [])[:1]
+        weights = [path / name for name in names]
+    else:
+        weights = [
+            weight
+            for pattern in ("*.safetensors", "*.fitq")
+            for weight in path.rglob(pattern)
+        ]
     total = 0
-    for pattern in ("*.safetensors", "*.fitq"):
-        for weight in path.rglob(pattern):
-            try:
-                total += weight.stat().st_size
-            except OSError:
-                continue
+    for weight in weights:
+        try:
+            total += weight.stat().st_size
+        except OSError:
+            continue
     return total
 
 
