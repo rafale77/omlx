@@ -226,7 +226,7 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
     /// Read-only `external_engines` block: the launcher each external engine
     /// would run on this Mac, and the models it serves now.
     struct ExternalEnginesStatus: Codable, Equatable, Sendable {
-        let splash: SplashStatus?
+        let splash: ExternalEngineStatus?
         let transformers: TransformersStatus?
     }
 
@@ -265,16 +265,18 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
         let newer: Bool
     }
 
-    struct SplashStatus: Codable, Equatable, Sendable {
+    /// Status of a single-process external engine (Splash, Sushi, Oxil): the
+    /// binary oMLX would run, and the models it serves now.
+    struct ExternalEngineStatus: Codable, Equatable, Sendable {
         let available: Bool
         let path: String?
         let autoDetected: Bool?
         let version: String?
         let label: String?
         let reason: String?
-        let models: [SplashModel]?
+        let models: [ExternalEngineModel]?
 
-        struct SplashModel: Codable, Equatable, Sendable {
+        struct ExternalEngineModel: Codable, Equatable, Sendable {
             let id: String
             let memoryBytes: Int?
             let memoryBudgetBytes: Int?

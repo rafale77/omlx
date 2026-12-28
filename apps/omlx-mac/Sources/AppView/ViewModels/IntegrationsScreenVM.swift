@@ -37,7 +37,7 @@ final class IntegrationsScreenVM {
     var dshModel: String = ""
 
     // External engines: Splash
-    private(set) var splash: GlobalSettingsDTO.SplashStatus?
+    private(set) var splash: GlobalSettingsDTO.ExternalEngineStatus?
     /// Path saved in settings; empty when the server detects the launcher.
     private(set) var splashPathSetting: String = ""
     var splashPathDraft: String = ""
@@ -737,6 +737,33 @@ final class IntegrationsScreenVM {
         if value.isEmpty { return .null }
         guard let gigabytes = Int(value), gigabytes >= minimum else { return nil }
         return .value(gigabytes)
+    }
+
+    /// Display text for a numeric engine field; whole numbers lose the ".0".
+    private static func numberText(_ value: Double?) -> String {
+        guard let value else { return "" }
+        return value == value.rounded() ? String(Int(value)) : String(value)
+    }
+
+    private static let numericFieldError = String(
+        localized: "integrations.engine.numeric_field.invalid",
+        defaultValue: "Enter a number, or leave the field empty for automatic.",
+        comment: "Error when an external engine numeric field is not a valid number")
+
+    /// `.null` for an empty field, the value when it parses to at least `minimum`,
+    /// nil when the text is not a number.
+    private static func intPatch(_ text: String, minimum: Int) -> PatchOptionalInt? {
+        let value = trimmed(text)
+        if value.isEmpty { return .null }
+        guard let number = Int(value), number >= minimum else { return nil }
+        return .value(number)
+    }
+
+    private static func floatPatch(_ text: String, minimum: Double) -> PatchOptionalFloat? {
+        let value = trimmed(text)
+        if value.isEmpty { return .null }
+        guard let number = Double(value), number >= minimum else { return nil }
+        return .value(number)
     }
 
     // MARK: - Shell helpers

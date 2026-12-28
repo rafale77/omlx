@@ -5088,6 +5088,49 @@
                 this.splashPath.saving = false;
             },
 
+            // Generic engine helpers for Sushi/Oxil, mirroring the Splash ones.
+            async saveEngineSize(engine, field, input, minimum) {
+                const previous = this.globalSettings.integrations[field];
+                const value = this.optionalNumber(input.value);
+                let error = '';
+                if (value !== null && !(value >= minimum)) {
+                    error = window.t('settings.integrations.' + engine + '.invalid_size');
+                } else {
+                    this.globalSettings.integrations[field] = value;
+                    error = await this.saveIntegrationSettings();
+                }
+                if (error) {
+                    this.globalSettings.integrations[field] = previous;
+                    input.value = previous ?? '';
+                }
+                this[engine + 'OptionsError'] = error;
+            },
+
+            editEnginePath(engine) {
+                const status = this.globalSettings.external_engines[engine];
+                this[engine + 'Path'].draft = this.globalSettings.integrations[engine + '_path'] || status.path || '';
+                this[engine + 'Path'].error = '';
+                this[engine + 'Path'].editing = true;
+            },
+
+            async applyEnginePath(engine, path) {
+                const field = engine + '_path';
+                this[engine + 'Path'].saving = true;
+                this[engine + 'Path'].error = '';
+                const previous = this.globalSettings.integrations[field];
+                this.globalSettings.integrations[field] = (path || '').trim() || null;
+                const error = await this.saveIntegrationSettings();
+                if (error) {
+                    this.globalSettings.integrations[field] = previous;
+                    this[engine + 'Path'].error = error;
+                } else {
+                    this[engine + 'Path'].editing = false;
+                    await this.loadGlobalSettings();
+                    this.loadModels();
+                }
+                this[engine + 'Path'].saving = false;
+            },
+
             get transformersStatus() {
                 return this.globalSettings.external_engines.transformers;
             },
