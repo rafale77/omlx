@@ -121,7 +121,7 @@ def scan_ssd_cache(
 
 
 # External engines a model can be served by, as model settings name them.
-EXTERNAL_ENGINES = {"splash": "Splash", "sushi": "Sushi"}
+EXTERNAL_ENGINES = {"splash": "Splash", "sushi": "Sushi", "oxil": "Oxil"}
 
 # Homebrew prefixes: the menu bar app starts with a minimal PATH.
 _BREW_BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")

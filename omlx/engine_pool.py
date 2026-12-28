@@ -72,6 +72,15 @@ from .engine.sushi import (
     sushi_memory_estimate,
     wired_limit_target_mb,
 )
+from .engine.oxil import (
+    OxilEngine,
+    OxilOptions,
+    OxilTarget,
+    find_oxil_binary,
+    oxil_memory_estimate,
+    oxil_native_params,
+    resolve_oxil_target,
+)
 from .engine.tts import TTSEngine
 from .engine.vlm import OCR_MODEL_GENERATION_DEFAULTS, VLMBatchedEngine
 from .engine_core import get_mlx_executor, shutdown_mlx_executor
@@ -660,6 +669,8 @@ class EnginePool:
         if engine_id == "sushi":
             # Sushi plans its own memory; count weights + KV for its window.
             return self._sushi_wanted_bytes(entry)
+        if engine_id == "oxil":
+            return self._oxil_wanted_bytes(entry)
         if engine_id:
             # Splash plans its own budget; none of the MLX reservations apply.
             target, _ = self.splash_target(entry.model_id, runtime_settings)
@@ -2138,6 +2149,7 @@ class EnginePool:
             and (
                 (model_path / "config.json").exists()
                 or sushi_mistral5_params(model_path) is not None
+                or oxil_native_params(model_path) is not None
             )
             and (source is None or Path(source).exists())
         ):
@@ -2477,8 +2489,8 @@ class EnginePool:
     async def _fit_splash_context(
         self, entry: EngineEntry, model_settings: object | None, engine: SplashEngine
     ) -> None:
-        if isinstance(engine, SushiEngine):
-            return  # Sushi sizes its own context; it has no Splash target
+        if isinstance(engine, (SushiEngine, OxilEngine)):
+            return  # External engines size their own context; no Splash target
         if get_global_settings().integrations.splash_max_memory_gb:
             return
         target, _ = self.splash_target(entry.model_id, model_settings)
@@ -2516,6 +2528,10 @@ class EnginePool:
             await asyncio.to_thread(
                 find_sushi_binary, get_global_settings().integrations.sushi_path
             )
+        elif engine_id == "oxil":
+            await asyncio.to_thread(
+                find_oxil_binary, get_global_settings().integrations.oxil_path
+            )
         elif engine_id:
             await asyncio.to_thread(
                 find_splash_binary, get_global_settings().integrations.splash_path
@@ -2552,6 +2568,8 @@ class EnginePool:
             return None
         if self._is_sushi_pack(entry):
             return "sushi"
+        if oxil_native_params(entry.model_path) is not None:
+            return "oxil"
         if entry.model_format == "gguf":
             return next(iter(EXTERNAL_ENGINES))
         return None
@@ -2579,6 +2597,8 @@ class EnginePool:
         """
         if engine_id == "sushi":
             return self.sushi_target(model_id, engine_type)
+        if engine_id == "oxil":
+            return self.oxil_target(model_id, engine_type)
         return self.splash_target(model_id, model_settings, engine_type)
 
     def sushi_target(
@@ -2690,6 +2710,90 @@ class EnginePool:
             memory_budget_bytes=wanted,
         )
 
+    def oxil_target(
+        self, model_id: str, engine_type: str | None = None
+    ) -> tuple[OxilTarget | None, str]:
+        """Whether Oxil can serve ``model_id``, and with what; else why not."""
+        entry = self._entries.get(model_id)
+        if entry is None:
+            return None, f"Model '{model_id}' not found"
+        if (engine_type or entry.engine_type) not in ("batched", "vlm"):
+            return None, "Oxil serves language models only"
+        integrations = get_global_settings().integrations
+        return resolve_oxil_target(
+            entry.model_path,
+            integrations.oxil_path,
+            auto_install=bool(integrations.oxil_auto_install),
+        )
+
+    @staticmethod
+    def _oxil_options() -> OxilOptions:
+        i = get_global_settings().integrations
+        return OxilOptions(
+            kv_quant=str(i.oxil_kv_quant or "tq4"),
+            memory_ceiling_gib=i.oxil_memory_ceiling_gib,
+            dflash=bool(i.oxil_dflash),
+            dflash_dir=(
+                Path(i.oxil_dflash_dir).expanduser() if i.oxil_dflash_dir else None
+            ),
+            mtp=bool(i.oxil_mtp),
+            ssd_cache_dir=(
+                Path(i.oxil_ssd_cache_dir).expanduser()
+                if i.oxil_ssd_cache_dir
+                else None
+            ),
+            no_ssd_cache=bool(i.oxil_no_ssd_cache),
+            ssd_max_gb=i.oxil_ssd_max_gb,
+            max_batch_size=i.oxil_max_batch_size,
+            extra_args=shlex.split(i.oxil_extra_args or ""),
+            auto_install=bool(i.oxil_auto_install),
+        )
+
+    def _oxil_wanted_bytes(self, entry: EngineEntry) -> int:
+        options = self._oxil_options()
+        if options.memory_ceiling_gib is not None:
+            return int(options.memory_ceiling_gib * 1024**3)
+        return oxil_memory_estimate(
+            entry.model_path,
+            kv_quant=options.kv_quant,
+            draft_path=options.dflash_dir if options.dflash else None,
+        )
+
+    def _oxil_engine_for(self, entry: EngineEntry) -> OxilEngine:
+        target, reason = self.oxil_target(entry.model_id)
+        if target is None:
+            raise ModelLoadingError(
+                entry.model_id, f"Oxil cannot serve '{entry.model_id}': {reason}"
+            )
+        wanted = self._oxil_wanted_bytes(entry)
+        limit = self._splash_admission_target()
+        if limit > 0 and wanted > limit - self._current_model_memory:
+            raise ModelLoadingError(
+                entry.model_id,
+                f"Oxil needs about {wanted / 1024**3:.1f} GiB for "
+                f"'{entry.model_id}' (weights + KV for its context), more than "
+                "the oMLX memory limit leaves; lower oxil_memory_ceiling_gib "
+                "or oxil_kv_quant, or unload other models",
+            )
+        logger.info(
+            "Serving %s through Oxil %s",
+            entry.model_id,
+            (
+                f"{target.binary.version} ({target.binary.path})"
+                if target.binary
+                else "(installing on first load)"
+            ),
+        )
+        settings = get_global_settings()
+        return OxilEngine(
+            model_name=entry.model_path,
+            model_id=entry.model_id,
+            target=target,
+            log_dir=settings.logging.get_log_dir(settings.base_path) / "oxil",
+            options=self._oxil_options(),
+            memory_budget_bytes=wanted,
+        )
+
     def _selected_splash_target(
         self,
         entry: EngineEntry,
@@ -2713,8 +2817,8 @@ class EnginePool:
                 entry.model_id,
                 f"{EXTERNAL_ENGINES[engine_id]} serves language models only",
             )
-        if engine_id == "sushi":
-            # Sushi has no Splash target; _external_engine_for builds it.
+        if engine_id in ("sushi", "oxil"):
+            # Sushi and Oxil have no Splash target; their builders handle them.
             return None
         target, reason = self.splash_target(entry.model_id, model_settings)
         if target is None:
@@ -2750,10 +2854,13 @@ class EnginePool:
         effective_type: str,
     ) -> SplashEngine | None:
         """The external engine the model's settings select, else None."""
-        if self.external_engine_id(entry.model_id, model_settings) == "sushi":
+        engine_id = self.external_engine_id(entry.model_id, model_settings)
+        if engine_id in ("sushi", "oxil"):
             # Raises for a non-language model, like the Splash path.
             self._selected_splash_target(entry, model_settings, effective_type)
-            return self._sushi_engine_for(entry)
+            if engine_id == "sushi":
+                return self._sushi_engine_for(entry)
+            return self._oxil_engine_for(entry)
         target = self._selected_splash_target(entry, model_settings, effective_type)
         if target is None:
             return None

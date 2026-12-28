@@ -2104,6 +2104,61 @@ def sushi_mistral5_params(folder: Path) -> dict | None:
     return params
 
 
+def _register_native_params_folder(
+    models: dict[str, DiscoveredModel],
+    folder: Path,
+    params: dict,
+    *,
+    model_id: str | None = None,
+    config_model_type: str,
+    model_type: ModelType = "llm",
+    engine_type: EngineType = "batched",
+    source_repo_id: str | None = None,
+    source_type: str = "local",
+    weight_patterns: tuple[str, ...] = ("*.safetensors",),
+    context_keys: tuple[str, ...] = ("max_position_embeddings",),
+    recursive: bool = False,
+) -> bool:
+    model_id = model_id or folder.name
+    if model_id in models:
+        logger.warning(
+            f"Duplicate model_id '{model_id}' found in {folder}, "
+            f"keeping version from {models[model_id].model_path}"
+        )
+        return True
+    size = 0
+    for pattern in weight_patterns:
+        shards = folder.rglob(pattern) if recursive else folder.glob(pattern)
+        for shard in shards:
+            with contextlib.suppress(OSError):
+                size += shard.stat().st_size
+    text = params.get("text_config") or params
+    context = next(
+        (
+            text.get(key)
+            for key in context_keys
+            if isinstance(text.get(key), int) and text.get(key) > 0
+        ),
+        None,
+    )
+    models[model_id] = DiscoveredModel(
+        model_id=model_id,
+        model_path=str(folder),
+        model_type=model_type,
+        engine_type=engine_type,
+        estimated_size=size,
+        config_model_type=config_model_type,
+        model_context_length=context,
+        source_type=source_type,
+        source_repo_id=source_repo_id,
+    )
+    logger.info(
+        f"Discovered model: {model_id} (type: {model_type}, "
+        f"engine: {engine_type}, size: {size / 1024**3:.2f}GB)"
+    )
+    return True
+
+
 def _register_sushi_mistral5_folder(
     models: dict[str, DiscoveredModel],
     folder: Path,
@@ -2113,33 +2168,43 @@ def _register_sushi_mistral5_folder(
     params = sushi_mistral5_params(folder)
     if params is None:
         return False
-    model_id = folder.name
-    if model_id in models:
-        logger.warning(
-            f"Duplicate model_id '{model_id}' found in {folder}, "
-            f"keeping version from {models[model_id].model_path}"
-        )
-        return True
-    size = 0
-    for shard in folder.glob("*.safetensors"):
-        with contextlib.suppress(OSError):
-            size += shard.stat().st_size
-    context = params.get("max_position_embeddings")
-    models[model_id] = DiscoveredModel(
-        model_id=model_id,
-        model_path=str(folder),
-        model_type="llm",
-        engine_type="batched",
-        estimated_size=size,
+    return _register_native_params_folder(
+        models,
+        folder,
+        params,
         config_model_type=SUSHI_MISTRAL5_MODEL_TYPE,
-        model_context_length=context if isinstance(context, int) else None,
         source_repo_id=source_repo_id,
     )
-    logger.info(
-        f"Discovered model: {model_id} (type: llm, Sushi Mistral 5 pack, "
-        f"size: {size / 1024**3:.2f}GB)"
+
+
+def _register_oxil_folder(
+    models: dict[str, DiscoveredModel],
+    folder: Path,
+    *,
+    model_id: str | None = None,
+    source_repo_id: str | None = None,
+    source_type: str = "local",
+) -> bool:
+    from .engine.oxil import oxil_model_type, oxil_native_params
+
+    params = oxil_native_params(folder)
+    if params is None:
+        return False
+    vision = bool(params.get("vision_config") or params.get("vision_encoder"))
+    return _register_native_params_folder(
+        models,
+        folder,
+        params,
+        model_id=model_id,
+        config_model_type=oxil_model_type(params),
+        model_type="vlm" if vision else "llm",
+        engine_type="vlm" if vision else "batched",
+        source_repo_id=source_repo_id,
+        source_type=source_type,
+        weight_patterns=("*.safetensors", "*.fitq"),
+        context_keys=_CONTEXT_LENGTH_KEYS,
+        recursive=True,
     )
-    return True
 
 
 def model_display_name(
@@ -2271,6 +2336,8 @@ def discover_models(
             models, subdir, gguf_root
         ) or _register_sushi_mistral5_folder(models, subdir):
             pass
+        elif _register_oxil_folder(models, subdir):
+            pass
         elif _is_model_dir(subdir):
             # Level 1: direct model folder
             _register_model(models, subdir, subdir.name)
@@ -2289,6 +2356,14 @@ def discover_models(
                     source_type="hf_cache",
                     source_repo_id=hf_resolved.source_repo_id,
                 ) or _skip_splash_package(hf_resolved.snapshot_path):
+                    pass
+                elif _register_oxil_folder(
+                    models,
+                    hf_resolved.snapshot_path,
+                    model_id=hf_resolved.model_id,
+                    source_repo_id=hf_resolved.source_repo_id,
+                    source_type="hf_cache",
+                ):
                     pass
                 elif _is_hf_cache_mlx_compatible(
                     hf_resolved.snapshot_path,
@@ -2326,6 +2401,12 @@ def discover_models(
                     models, child, source_repo_id=f"{subdir.name}/{child.name}"
                 ):
                     has_children = True
+                elif _register_oxil_folder(
+                    models,
+                    child,
+                    source_repo_id=f"{subdir.name}/{child.name}",
+                ):
+                    has_children = True
                 elif _skip_splash_package(child):
                     has_children = True
                 elif _is_model_dir(child):
@@ -2347,7 +2428,11 @@ def discover_models(
     # This supports pointing directly at a single model folder, e.g.:
     #   /Models/Qwen3.5-9B-MLX-4bit/  (contains config.json and weight files)
     if _register_gguf_folder(models, model_dir, gguf_root) or (
-        not models and _register_sushi_mistral5_folder(models, model_dir)
+        not models
+        and (
+            _register_sushi_mistral5_folder(models, model_dir)
+            or _register_oxil_folder(models, model_dir)
+        )
     ):
         pass
     elif not models and _is_model_dir(model_dir):

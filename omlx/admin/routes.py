@@ -67,11 +67,17 @@ from ..engine.transformers_engine import (
 from ..engine.sushi import (
     SUSHI_INSTALL_HINT,
     SUSHI_MODEL_TYPES,
-    SushiEngine,
     find_sushi_binary,
     inspect_sushi_binary,
     is_sushi_pack,
     read_sushi_config,
+)
+from ..engine.oxil import (
+    OXIL_INSTALL_HINT,
+    OXIL_MODEL_TYPES,
+    find_oxil_binary,
+    inspect_oxil_binary,
+    oxil_native_params,
 )
 from ..exceptions import (
     InsufficientMemoryError,
@@ -133,6 +139,7 @@ from ..request import live_decode_rate
 from ..torch_runtime import latest_transformers, torch_runtime
 from ..settings import (
     BURST_DECODE_MODES,
+    OXIL_KV_QUANTS,
     SPLASH_ACTIVATIONS,
     SPLASH_KV_FORMATS,
     SPLASH_MAX_CONCURRENT_REQUESTS,
@@ -989,6 +996,19 @@ class GlobalSettingsRequest(BaseModel):
     sushi_prefix_cache_mem: str | None = None
     sushi_extra_args: str | None = None
     sushi_ssd_budget_gb: float | None = None
+    # Oxil (omlx/engine/oxil.py). An empty path means automatic detection.
+    oxil_path: str | None = None
+    oxil_kv_quant: str | None = None
+    oxil_memory_ceiling_gib: int | None = None
+    oxil_dflash: bool | None = None
+    oxil_dflash_dir: str | None = None
+    oxil_mtp: bool | None = None
+    oxil_ssd_cache_dir: str | None = None
+    oxil_no_ssd_cache: bool | None = None
+    oxil_ssd_max_gb: int | None = None
+    oxil_max_batch_size: int | None = None
+    oxil_extra_args: str | None = None
+    oxil_auto_install: bool | None = None
 
     # UI settings
     ui_language: str | None = None
@@ -1198,15 +1218,19 @@ def _sushi_pack_engine(model_info: dict) -> str | None:
     return "sushi" if is_sushi_pack(config) else None
 
 
-def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list[dict]:
-    """Each external engine and whether it can serve this model.
+def _oxil_pack_engine(model_info: dict) -> str | None:
+    model_path = model_info.get("model_path")
+    if model_path and oxil_native_params(model_path) is not None:
+        return "oxil"
+    return None
 
-    Sushi is listed only for the architectures it serves, so every other
-    model keeps upstream's Splash and Transformers options.
-    """
+
+def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list[dict]:
+    """Each external engine and whether it can serve this model."""
     engine_type = model_info.get("engine_type")
+    if _oxil_pack_engine(model_info):
+        return [_oxil_engine_option(engine_pool, model_info)]
     if model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
-        # Mistral's own layout (params.json, no config.json): Sushi only.
         return [_sushi_engine_option(engine_pool, model_info)]
     if engine_type not in TRANSFORMERS_ENGINE_TYPES or model_info.get("is_helper"):
         return []
@@ -1245,12 +1269,13 @@ def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list
             "label": EXTERNAL_ENGINES["splash"],
             "compatible": target is not None,
             "reason": reason,
-            # The draft the engine needs that a download provides.
             "draft_repo": draft_repo,
         }
     ]
     if model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
         options.append(_sushi_engine_option(engine_pool, model_info))
+    if model_info.get("config_model_type") in OXIL_MODEL_TYPES:
+        options.append(_oxil_engine_option(engine_pool, model_info))
     return options + engines
 
 
@@ -1259,6 +1284,17 @@ def _sushi_engine_option(engine_pool, model_info: dict) -> dict:
     return {
         "id": "sushi",
         "label": EXTERNAL_ENGINES["sushi"],
+        "compatible": target is not None,
+        "reason": reason,
+        "draft_repo": None,
+    }
+
+
+def _oxil_engine_option(engine_pool, model_info: dict) -> dict:
+    target, reason = engine_pool.oxil_target(model_info["id"])
+    return {
+        "id": "oxil",
+        "label": EXTERNAL_ENGINES["oxil"],
         "compatible": target is not None,
         "reason": reason,
         "draft_repo": None,
@@ -2732,7 +2768,8 @@ async def list_models(is_admin: bool = Depends(require_admin)):
         mtp_compat_ok, mtp_compat_reason = _mtp_compat_for_model(
             model_info,
             external_engine=getattr(settings, "external_engine", None)
-            or _sushi_pack_engine(model_info),
+            or _sushi_pack_engine(model_info)
+            or _oxil_pack_engine(model_info),
         )
         external_engines = _external_engines_for_model(
             engine_pool, model_info, settings
@@ -5177,9 +5214,9 @@ async def get_global_settings_defaults(is_admin: bool = Depends(require_admin)):
     return response
 
 
-def _sushi_status(global_settings) -> dict:
-    """The Sushi binary oMLX would run, and the models it serves now."""
-    binary, reason = find_sushi_binary(global_settings.integrations.sushi_path)
+def _external_engine_status(
+    global_settings, engine_id: str, binary, reason: str, label: str | None, install_hint: str
+) -> dict:
     models = []
     try:
         engine_pool = _get_engine_pool() if _get_engine_pool is not None else None
@@ -5188,7 +5225,7 @@ def _sushi_status(global_settings) -> dict:
     entries = getattr(engine_pool, "_entries", None) or {}
     for model_id, entry in list(entries.items()):
         engine = getattr(entry, "engine", None)
-        if not isinstance(engine, SushiEngine):
+        if not isinstance(engine, SplashEngine) or engine.external_engine_id != engine_id:
             continue
         stats = engine.get_stats()
         models.append(
@@ -5204,45 +5241,40 @@ def _sushi_status(global_settings) -> dict:
         "path": str(binary.path) if binary else None,
         "auto_detected": binary.auto_detected if binary else None,
         "version": binary.version if binary else None,
-        "label": "Sushi",
+        "label": label,
         "reason": reason,
-        "install_hint": SUSHI_INSTALL_HINT,
+        "install_hint": install_hint,
         "models": models,
     }
+
+
+def _sushi_status(global_settings) -> dict:
+    """The Sushi binary oMLX would run, and the models it serves now."""
+    binary, reason = find_sushi_binary(global_settings.integrations.sushi_path)
+    return _external_engine_status(
+        global_settings, "sushi", binary, reason, "Sushi", SUSHI_INSTALL_HINT
+    )
+
+
+def _oxil_status(global_settings) -> dict:
+    """The Oxil binary oMLX would run, and the models it serves now."""
+    binary, reason = find_oxil_binary(global_settings.integrations.oxil_path)
+    return _external_engine_status(
+        global_settings, "oxil", binary, reason, "Oxil", OXIL_INSTALL_HINT
+    )
 
 
 def _splash_status(global_settings) -> dict:
     """The Splash launcher oMLX would run, and the models it serves now."""
     binary, reason = find_splash_binary(global_settings.integrations.splash_path)
-    models = []
-    try:
-        engine_pool = _get_engine_pool() if _get_engine_pool is not None else None
-    except HTTPException:  # the server has not created the pool yet
-        engine_pool = None
-    entries = getattr(engine_pool, "_entries", None) or {}
-    for model_id, entry in list(entries.items()):
-        engine = getattr(entry, "engine", None)
-        if not isinstance(engine, SplashEngine) or isinstance(engine, SushiEngine):
-            continue
-        stats = engine.get_stats()
-        models.append(
-            {
-                "id": model_id,
-                "memory_bytes": stats["process_memory_bytes"],
-                "memory_budget_bytes": stats["memory_budget_bytes"],
-                "log_path": stats["log_path"],
-            }
-        )
-    return {
-        "available": binary is not None,
-        "path": str(binary.path) if binary else None,
-        "auto_detected": binary.auto_detected if binary else None,
-        "version": binary.version if binary else None,
-        "label": binary.label if binary else None,
-        "reason": reason,
-        "install_hint": SPLASH_INSTALL_HINT,
-        "models": models,
-    }
+    return _external_engine_status(
+        global_settings,
+        "splash",
+        binary,
+        reason,
+        binary.label if binary else None,
+        SPLASH_INSTALL_HINT,
+    )
 
 
 def _transformers_status(global_settings) -> dict:
@@ -5568,13 +5600,14 @@ def _global_settings_response(global_settings):
             **{
                 key: value
                 for key, value in global_settings.integrations.to_dict().items()
-                if key.startswith("sushi_")
+                if key.startswith(("sushi_", "oxil_"))
             },
         },
         "external_engines": {
             "splash": _splash_status(global_settings),
             "transformers": _transformers_status(global_settings),
             "sushi": _sushi_status(global_settings),
+            "oxil": _oxil_status(global_settings),
         },
         "system": {
             "total_memory_bytes": memory_info["total_bytes"],
@@ -6654,6 +6687,73 @@ async def update_global_settings(
                 value = value or ""
             setattr(global_settings.integrations, field_name, value)
             integrations_changed = True
+    if "oxil_path" in request.model_fields_set:
+        oxil_path = (request.oxil_path or "").strip() or None
+        if oxil_path and oxil_path != global_settings.integrations.oxil_path:
+            binary, reason = await asyncio.to_thread(
+                inspect_oxil_binary,
+                Path(oxil_path).expanduser(),
+                auto_detected=False,
+            )
+            if binary is None:
+                raise HTTPException(status_code=400, detail=reason)
+        global_settings.integrations.oxil_path = oxil_path
+        integrations_changed = True
+    if "oxil_kv_quant" in request.model_fields_set:
+        kv = str(request.oxil_kv_quant or "tq4")
+        if kv not in OXIL_KV_QUANTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"oxil_kv_quant must be one of {sorted(OXIL_KV_QUANTS)}",
+            )
+        global_settings.integrations.oxil_kv_quant = kv
+        integrations_changed = True
+    if "oxil_memory_ceiling_gib" in request.model_fields_set:
+        memory = request.oxil_memory_ceiling_gib
+        if memory is not None and memory <= 0:
+            raise HTTPException(
+                status_code=400, detail="oxil_memory_ceiling_gib must be > 0"
+            )
+        global_settings.integrations.oxil_memory_ceiling_gib = memory
+        integrations_changed = True
+    for field_name in (
+        "oxil_dflash",
+        "oxil_dflash_dir",
+        "oxil_mtp",
+        "oxil_ssd_cache_dir",
+        "oxil_no_ssd_cache",
+        "oxil_max_batch_size",
+        "oxil_extra_args",
+        "oxil_auto_install",
+    ):
+        if field_name not in request.model_fields_set:
+            continue
+        value = getattr(request, field_name)
+        if field_name in ("oxil_dflash_dir", "oxil_ssd_cache_dir"):
+            value = value or None
+        elif field_name == "oxil_extra_args":
+            value = value or ""
+        elif field_name in (
+            "oxil_dflash",
+            "oxil_mtp",
+            "oxil_no_ssd_cache",
+            "oxil_auto_install",
+        ):
+            value = bool(value)
+        elif field_name == "oxil_max_batch_size" and value is not None and value < 1:
+            raise HTTPException(
+                status_code=400, detail="oxil_max_batch_size must be >= 1"
+            )
+        setattr(global_settings.integrations, field_name, value)
+        integrations_changed = True
+    if "oxil_ssd_max_gb" in request.model_fields_set:
+        value = request.oxil_ssd_max_gb
+        if value is not None and value < 0:
+            raise HTTPException(
+                status_code=400, detail="oxil_ssd_max_gb must be >= 0"
+            )
+        global_settings.integrations.oxil_ssd_max_gb = 12 if value is None else value
+        integrations_changed = True
     if "markitdown_enabled" in request.model_fields_set:
         global_settings.integrations.markitdown_enabled = bool(
             request.markitdown_enabled
@@ -7738,11 +7838,17 @@ def _build_runtime_cache_observability(
             model_payload["cache_tier"] = "rank-prompt-snapshot"
             model_payload["rank_prompt_cache"] = rank_prompt_cache
 
-        splash_cache = runtime_stats.get("splash_cache")
-        if isinstance(splash_cache, dict):
-            model_payload["cache_tier"] = "splash"
-            model_payload["splash_cache"] = splash_cache
-            if isinstance(entry.engine, SplashEngine) and entry.engine.ssd_cache_dir:
+        for engine_id in ("splash", "sushi", "oxil"):
+            cache = runtime_stats.get(f"{engine_id}_cache")
+            if not isinstance(cache, dict):
+                continue
+            model_payload["cache_tier"] = engine_id
+            model_payload[f"{engine_id}_cache"] = cache
+            if (
+                engine_id == "splash"
+                and isinstance(entry.engine, SplashEngine)
+                and entry.engine.ssd_cache_dir
+            ):
                 live_splash_dirs.add(entry.engine.ssd_cache_dir)
 
         payload["models"].append(model_payload)

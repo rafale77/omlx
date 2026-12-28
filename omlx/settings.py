@@ -599,6 +599,7 @@ SPLASH_KV_FORMATS = frozenset({"int8", "bf16", "nvfp4"})
 # Activation precisions `splash serve --activations` accepts (Splash 1.6.1+).
 SPLASH_ACTIVATIONS = frozenset({"auto", "bf16"})
 SPLASH_MAX_CONCURRENT_REQUESTS = 64
+OXIL_KV_QUANTS = frozenset({"tq4", "bf16"})
 
 
 @dataclass
@@ -1091,6 +1092,19 @@ class IntegrationSettings:
     sushi_auto_install: bool = True  # download Sushi on first use
     sushi_auto_wired_limit: bool = True  # raise iogpu.wired_limit_mb (admin dialog)
     sushi_scan_models_dir: bool = True  # list ~/.sushi/models alongside oMLX's
+    # Oxil (omlx/engine/oxil.py). None/"" leaves Oxil's own default.
+    oxil_path: str | None = None
+    oxil_kv_quant: str = "tq4"  # "tq4" | "bf16"
+    oxil_memory_ceiling_gib: int | None = None
+    oxil_dflash: bool = True
+    oxil_dflash_dir: str | None = None
+    oxil_mtp: bool = True
+    oxil_ssd_cache_dir: str | None = None
+    oxil_no_ssd_cache: bool = False
+    oxil_ssd_max_gb: int = 12
+    oxil_max_batch_size: int | None = None
+    oxil_extra_args: str = ""  # appended to `oxil-server`, shell-quoted
+    oxil_auto_install: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -1147,6 +1161,18 @@ class IntegrationSettings:
             "sushi_auto_install": self.sushi_auto_install,
             "sushi_auto_wired_limit": self.sushi_auto_wired_limit,
             "sushi_scan_models_dir": self.sushi_scan_models_dir,
+            "oxil_path": self.oxil_path,
+            "oxil_kv_quant": self.oxil_kv_quant,
+            "oxil_memory_ceiling_gib": self.oxil_memory_ceiling_gib,
+            "oxil_dflash": self.oxil_dflash,
+            "oxil_dflash_dir": self.oxil_dflash_dir,
+            "oxil_mtp": self.oxil_mtp,
+            "oxil_ssd_cache_dir": self.oxil_ssd_cache_dir,
+            "oxil_no_ssd_cache": self.oxil_no_ssd_cache,
+            "oxil_ssd_max_gb": self.oxil_ssd_max_gb,
+            "oxil_max_batch_size": self.oxil_max_batch_size,
+            "oxil_extra_args": self.oxil_extra_args,
+            "oxil_auto_install": self.oxil_auto_install,
         }
 
     @classmethod
@@ -1213,6 +1239,18 @@ class IntegrationSettings:
             sushi_auto_install=data.get("sushi_auto_install", True),
             sushi_auto_wired_limit=data.get("sushi_auto_wired_limit", True),
             sushi_scan_models_dir=data.get("sushi_scan_models_dir", True),
+            oxil_path=data.get("oxil_path") or None,
+            oxil_kv_quant=str(data.get("oxil_kv_quant", "tq4")),
+            oxil_memory_ceiling_gib=data.get("oxil_memory_ceiling_gib"),
+            oxil_dflash=data.get("oxil_dflash", True),
+            oxil_dflash_dir=data.get("oxil_dflash_dir") or None,
+            oxil_mtp=data.get("oxil_mtp", True),
+            oxil_ssd_cache_dir=data.get("oxil_ssd_cache_dir") or None,
+            oxil_no_ssd_cache=data.get("oxil_no_ssd_cache", False),
+            oxil_ssd_max_gb=data.get("oxil_ssd_max_gb", 12),
+            oxil_max_batch_size=data.get("oxil_max_batch_size"),
+            oxil_extra_args=data.get("oxil_extra_args", "") or "",
+            oxil_auto_install=data.get("oxil_auto_install", False),
         )
 
 
@@ -2159,6 +2197,18 @@ class GlobalSettings:
             self.integrations.sushi_ctx_size <= 0
         ):
             errors.append("sushi_ctx_size must be > 0")
+        if self.integrations.oxil_kv_quant not in OXIL_KV_QUANTS:
+            errors.append(
+                f"oxil_kv_quant must be one of {sorted(OXIL_KV_QUANTS)}"
+            )
+        oxil_memory = self.integrations.oxil_memory_ceiling_gib
+        if oxil_memory is not None and oxil_memory <= 0:
+            errors.append("oxil_memory_ceiling_gib must be > 0")
+        if self.integrations.oxil_ssd_max_gb < 0:
+            errors.append("oxil_ssd_max_gb must be >= 0")
+        oxil_batch = self.integrations.oxil_max_batch_size
+        if oxil_batch is not None and oxil_batch < 1:
+            errors.append("oxil_max_batch_size must be >= 1")
 
         # HuggingFace validation
         if self.huggingface.endpoint:
