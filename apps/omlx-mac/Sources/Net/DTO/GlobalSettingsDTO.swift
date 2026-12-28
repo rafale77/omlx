@@ -27,6 +27,25 @@ extension PatchOptionalInt: Encodable {
     }
 }
 
+/// Explicit-null wrapper for float patch fields (temperature, SSD budget).
+/// Same three-state semantics as `PatchOptionalInt`: `nil` = omit the key,
+/// `.null` = send JSON `null`, `.value(x)` = send the number.
+enum PatchOptionalFloat: Equatable, Sendable {
+    case null, value(Double)
+}
+
+extension PatchOptionalFloat: Encodable {
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case .value(let x):
+            try container.encode(x)
+        }
+    }
+}
+
 struct GlobalSettingsDTO: Codable, Equatable, Sendable {
     let basePath: String?
     let server: ServerSettings
@@ -219,6 +238,20 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
         let splashMaxConcurrentRequests: Int?
         let splashStrictThinking: Bool?
         let splashExactCachedStates: Bool?
+        /// Sushi engine; nil/empty path means the server detects the binary.
+        let sushiPath: String?
+        let sushiCtxSize: Int?
+        let sushiKvQuant: String?
+        let sushiMtp: Bool?
+        let sushiMtpHeadKvQuant: Bool?
+        let sushiPrefillChunk: Int?
+        let sushiMaxTokens: Int?
+        let sushiTemperature: Double?
+        let sushiPrefixCacheDisk: String?
+        let sushiPrefixCacheEntries: Int?
+        let sushiPrefixCacheMem: String?
+        let sushiExtraArgs: String?
+        let sushiSsdBudgetGb: Double?
         let transformersEngineEnabled: Bool?
         let latestTransformersEnabled: Bool?
     }
@@ -395,6 +428,23 @@ struct GlobalSettingsPatch: Encodable, Equatable, Sendable {
     var splashMaxConcurrentRequests: PatchOptionalInt? = nil
     var splashStrictThinking: Bool? = nil
     var splashExactCachedStates: Bool? = nil
+
+    // External engines: Sushi. An empty path returns to automatic detection;
+    // `.null` sizes return to automatic sizing.
+    var sushiPath: String? = nil
+    var sushiCtxSize: PatchOptionalInt? = nil
+    var sushiKvQuant: String? = nil
+    var sushiMtp: Bool? = nil
+    var sushiMtpHeadKvQuant: Bool? = nil
+    var sushiPrefillChunk: PatchOptionalInt? = nil
+    var sushiMaxTokens: PatchOptionalInt? = nil
+    var sushiTemperature: PatchOptionalFloat? = nil
+    var sushiPrefixCacheDisk: String? = nil
+    var sushiPrefixCacheEntries: PatchOptionalInt? = nil
+    var sushiPrefixCacheMem: String? = nil
+    var sushiExtraArgs: String? = nil
+    var sushiSsdBudgetGb: PatchOptionalFloat? = nil
+
     var transformersEngineEnabled: Bool? = nil
     var latestTransformersEnabled: Bool? = nil
 

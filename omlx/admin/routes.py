@@ -994,6 +994,11 @@ class GlobalSettingsRequest(BaseModel):
     sushi_path: str | None = None
     sushi_ctx_size: int | None = None
     sushi_kv_quant: str | None = None
+    sushi_mtp: bool | None = None
+    sushi_mtp_head_kv_quant: bool | None = None
+    sushi_prefill_chunk: int | None = None
+    sushi_max_tokens: int | None = None
+    sushi_temperature: float | None = None
     sushi_prefix_cache_disk: str | None = None
     sushi_prefix_cache_entries: int | None = None
     sushi_prefix_cache_mem: str | None = None
@@ -6680,6 +6685,25 @@ async def update_global_settings(
                 status_code=400, detail="sushi_kv_quant must be one of 8, 4, 16, off"
             )
         global_settings.integrations.sushi_kv_quant = kv
+        integrations_changed = True
+    for field_name in ("sushi_mtp", "sushi_mtp_head_kv_quant"):
+        if field_name in request.model_fields_set:
+            setattr(global_settings.integrations, field_name, bool(getattr(request, field_name)))
+            integrations_changed = True
+    for field_name in ("sushi_prefill_chunk", "sushi_max_tokens"):
+        if field_name in request.model_fields_set:
+            value = getattr(request, field_name)
+            if value is not None and value <= 0:
+                raise HTTPException(
+                    status_code=400, detail=f"{field_name} must be > 0"
+                )
+            setattr(global_settings.integrations, field_name, value)
+            integrations_changed = True
+    if "sushi_temperature" in request.model_fields_set:
+        temp = request.sushi_temperature
+        if temp is not None and temp < 0:
+            raise HTTPException(status_code=400, detail="sushi_temperature must be >= 0")
+        global_settings.integrations.sushi_temperature = temp
         integrations_changed = True
     for field_name in (
         "sushi_prefix_cache_disk",

@@ -1665,6 +1665,235 @@
                                         </div>
                                     </template>
                                 </div>
+                                <!-- Sushi engine: detected path, or a path to enter -->
+                                <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div class="min-w-0">
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.binary') }}</label>
+                                        <template x-if="globalSettings.external_engines.sushi.available && !sushiPath.editing">
+                                            <div>
+                                                <p class="text-xs text-neutral-500 mt-1 font-mono break-all" x-text="globalSettings.external_engines.sushi.path"></p>
+                                                <p class="text-xs text-neutral-400 mt-0.5"
+                                                   x-text="globalSettings.external_engines.sushi.auto_detected ? window.t('settings.integrations.sushi.detected_hint') : window.t('settings.integrations.sushi.configured_hint')"></p>
+                                            </div>
+                                        </template>
+                                        <template x-if="!globalSettings.external_engines.sushi.available || sushiPath.editing">
+                                            <div>
+                                                <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.binary_hint') }}</p>
+                                                <p x-show="!globalSettings.external_engines.sushi.available && globalSettings.external_engines.sushi.reason"
+                                                   class="text-xs text-amber-700 mt-1 break-words"
+                                                   x-text="globalSettings.external_engines.sushi.reason"></p>
+                                            </div>
+                                        </template>
+                                        <p x-show="sushiPath.error" x-cloak class="text-xs text-red-600 mt-1 break-words" x-text="sushiPath.error"></p>
+                                    </div>
+                                    <template x-if="globalSettings.external_engines.sushi.available && !sushiPath.editing">
+                                        <div class="flex items-center gap-2 flex-shrink-0">
+                                            <span class="badge bg-green-50 text-green-700 border-green-200"
+                                                  x-text="globalSettings.external_engines.sushi.label + ' ' + globalSettings.external_engines.sushi.version"></span>
+                                            <button type="button" @click="editEnginePath('sushi')"
+                                                    class="px-4 py-2 text-sm font-medium border border-neutral-200 rounded-full hover:bg-neutral-50 transition-colors shrink-0">{{ t('settings.integrations.sushi.change') }}</button>
+                                        </div>
+                                    </template>
+                                    <template x-if="!globalSettings.external_engines.sushi.available || sushiPath.editing">
+                                        <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+                                            <input type="text"
+                                                   x-model="sushiPath.draft"
+                                                   @keydown.enter="applyEnginePath('sushi', sushiPath.draft)"
+                                                   placeholder="/opt/homebrew/bin/sushi"
+                                                   class="w-full sm:w-64 px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all font-mono text-xs">
+                                            <button type="button"
+                                                    @click="applyEnginePath('sushi', sushiPath.draft)"
+                                                    :disabled="sushiPath.saving || !sushiPath.draft.trim()"
+                                                    class="px-4 py-2 text-sm font-medium border border-neutral-200 rounded-full hover:bg-neutral-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0">{{ t('settings.integrations.sushi.apply') }}</button>
+                                            <button type="button" x-show="globalSettings.integrations.sushi_path"
+                                                    @click="applyEnginePath('sushi', '')"
+                                                    :disabled="sushiPath.saving"
+                                                    class="px-4 py-2 text-sm font-medium border border-neutral-200 rounded-full hover:bg-neutral-50 transition-colors disabled:opacity-50 shrink-0">{{ t('settings.integrations.sushi.use_auto') }}</button>
+                                            <button type="button" x-show="sushiPath.editing"
+                                                    @click="sushiPath.editing = false; sushiPath.error = ''"
+                                                    class="px-4 py-2 text-sm font-medium text-neutral-500 rounded-full hover:bg-neutral-50 transition-colors shrink-0">{{ t('settings.integrations.sushi.cancel') }}</button>
+                                        </div>
+                                    </template>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.ctx_size') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.ctx_size_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="1"
+                                               :value="globalSettings.integrations.sushi_ctx_size ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_ctx_size', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                        <span class="text-sm text-neutral-400">tokens</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.kv_quant') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.kv_quant_hint') }}</p>
+                                    </div>
+                                    <select x-model="globalSettings.integrations.sushi_kv_quant"
+                                            @change="saveIntegrationSettings()"
+                                            class="w-full sm:w-64 px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all bg-white">
+                                        <option value="8">8</option>
+                                        <option value="4">4</option>
+                                        <option value="16">16</option>
+                                        <option value="off">off</option>
+                                    </select>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.mtp') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.mtp_hint') }}</p>
+                                    </div>
+                                    <button type="button"
+                                            @click="globalSettings.integrations.sushi_mtp = !globalSettings.integrations.sushi_mtp; saveIntegrationSettings()"
+                                            :class="globalSettings.integrations.sushi_mtp ? 'bg-black' : 'bg-neutral-200'"
+                                            role="switch"
+                                            :aria-checked="globalSettings.integrations.sushi_mtp ? 'true' : 'false'"
+                                            class="relative w-11 h-6 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
+                                        <span :class="globalSettings.integrations.sushi_mtp ? 'translate-x-5' : 'translate-x-0'"
+                                              class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
+                                    </button>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.mtp_head_kv_quant') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.mtp_head_kv_quant_hint') }}</p>
+                                    </div>
+                                    <button type="button"
+                                            @click="globalSettings.integrations.sushi_mtp_head_kv_quant = !globalSettings.integrations.sushi_mtp_head_kv_quant; saveIntegrationSettings()"
+                                            :class="globalSettings.integrations.sushi_mtp_head_kv_quant ? 'bg-black' : 'bg-neutral-200'"
+                                            role="switch"
+                                            :aria-checked="globalSettings.integrations.sushi_mtp_head_kv_quant ? 'true' : 'false'"
+                                            class="relative w-11 h-6 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
+                                        <span :class="globalSettings.integrations.sushi_mtp_head_kv_quant ? 'translate-x-5' : 'translate-x-0'"
+                                              class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
+                                    </button>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.prefill_chunk') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.prefill_chunk_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="1"
+                                               :value="globalSettings.integrations.sushi_prefill_chunk ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_prefill_chunk', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                        <span class="text-sm text-neutral-400">tokens</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.max_tokens') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.max_tokens_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="1"
+                                               :value="globalSettings.integrations.sushi_max_tokens ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_max_tokens', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                        <span class="text-sm text-neutral-400">tokens</span>
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.temperature') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.temperature_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="0.1"
+                                               :value="globalSettings.integrations.sushi_temperature ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_temperature', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.prefix_cache_disk') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.prefix_cache_disk_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="text"
+                                               :value="globalSettings.integrations.sushi_prefix_cache_disk ?? ''"
+                                               @change="globalSettings.integrations.sushi_prefix_cache_disk = $event.target.value; saveIntegrationSettings()"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.prefix_cache_entries') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.prefix_cache_entries_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="1"
+                                               :value="globalSettings.integrations.sushi_prefix_cache_entries ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_prefix_cache_entries', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.prefix_cache_mem') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.prefix_cache_mem_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="text"
+                                               :value="globalSettings.integrations.sushi_prefix_cache_mem ?? ''"
+                                               @change="globalSettings.integrations.sushi_prefix_cache_mem = $event.target.value; saveIntegrationSettings()"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.extra_args') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.extra_args_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="text"
+                                               :value="globalSettings.integrations.sushi_extra_args ?? ''"
+                                               @change="globalSettings.integrations.sushi_extra_args = $event.target.value; saveIntegrationSettings()"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                    </div>
+                                </div>
+                                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-4">
+                                    <div>
+                                        <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.ssd_budget') }}</label>
+                                        <p class="text-xs text-neutral-400 mt-0.5">{{ t('settings.integrations.sushi.ssd_budget_hint') }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <input type="number" min="0" step="1"
+                                               :value="globalSettings.integrations.sushi_ssd_budget_gb ?? ''"
+                                               @change="saveEngineSize('sushi', 'sushi_ssd_budget_gb', $event.target, 0)"
+                                               placeholder="{{ t('settings.integrations.sushi.auto') }}"
+                                               class="w-24 px-3 py-2 text-sm text-right border border-neutral-200 rounded-lg focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
+                                        <span class="text-sm text-neutral-400">GB</span>
+                                    </div>
+                                </div>
+                                <p x-show="sushiOptionsError" x-cloak class="px-4 sm:px-6 py-3 text-xs text-red-600 break-words" x-text="sushiOptionsError"></p>
+                                <div x-show="globalSettings.external_engines.sushi.models.length" x-cloak class="px-4 sm:px-6 py-4">
+                                    <label class="text-sm text-neutral-700">{{ t('settings.integrations.sushi.running') }}</label>
+                                    <template x-for="m in globalSettings.external_engines.sushi.models" :key="m.id">
+                                        <div class="mt-2 text-xs">
+                                            <div class="flex items-center justify-between gap-3">
+                                                <span class="font-medium text-neutral-700 truncate" x-text="m.id"></span>
+                                                <span class="text-neutral-500 shrink-0"
+                                                      x-text="formatSizeBytes(m.memory_bytes) + ' / ' + formatSizeBytes(m.memory_budget_bytes)"></span>
+                                            </div>
+                                            <p x-show="m.log_path" class="text-neutral-400 font-mono break-all mt-0.5" x-text="m.log_path"></p>
+                                        </div>
+                                    </template>
+                                </div>
                                 <div class="divide-y divide-neutral-100"
                                      x-effect="(transformersStatus.runtime.state === 'installing' || latestTransformers.state === 'installing') && pollTransformersStatus()">
                                     <div class="px-4 sm:px-6 py-4 bg-neutral-50">

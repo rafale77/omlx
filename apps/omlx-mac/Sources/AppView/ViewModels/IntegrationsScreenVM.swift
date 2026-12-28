@@ -12,6 +12,10 @@ final class IntegrationsScreenVM {
         case splashPath, splashLimits, splashKvFormat, splashActivations
         case splashAnePrefill, splashMaxConcurrentRequests, splashStrictThinking
         case splashExactCachedStates
+        case sushiPath, sushiCtxSize, sushiKvQuant, sushiMtp, sushiMtpHeadKvQuant
+        case sushiPrefillChunk, sushiMaxTokens, sushiTemperature
+        case sushiPrefixCacheDisk, sushiPrefixCacheEntries, sushiPrefixCacheMem
+        case sushiExtraArgs, sushiSsdBudgetGb
         case transformersEngineEnabled, latestTransformersEnabled
         case markitdownEnabled, markitdownExposeModel, markitdownMaxFileSize
         case markitdownMaxFiles, markitdownPdfProcessingEngine
@@ -53,6 +57,24 @@ final class IntegrationsScreenVM {
     var splashSparseKvMemoryGb: String = ""
     private var splashLimitsLoaded = ("", "", "")
     var splashMaxConcurrentRequests: String = ""
+
+    // External engines: Sushi
+    private(set) var sushi: GlobalSettingsDTO.ExternalEngineStatus?
+    private(set) var sushiPathSetting: String = ""
+    var sushiPathDraft: String = ""
+    var editingSushiPath = false
+    var sushiCtxSize = ""
+    var sushiKvQuant = "8"
+    var sushiMtp = true
+    var sushiMtpHeadKvQuant = true
+    var sushiPrefillChunk = ""
+    var sushiMaxTokens = ""
+    var sushiTemperature = ""
+    var sushiPrefixCacheDisk = "20GB"
+    var sushiPrefixCacheEntries = ""
+    var sushiPrefixCacheMem = ""
+    var sushiExtraArgs = ""
+    var sushiSsdBudgetGb = ""
 
     private(set) var transformers: GlobalSettingsDTO.TransformersStatus?
     var transformersEngineEnabled = false
@@ -278,6 +300,33 @@ final class IntegrationsScreenVM {
         }
     }
 
+    /// Show the path field when no launcher was found or the user edits it.
+    var showsSushiPathField: Bool {
+        editingSushiPath || sushi?.available != true
+    }
+
+    func beginEditingSushiPath() {
+        sushiPathDraft = sushiPathSetting.isEmpty ? (sushi?.path ?? "") : sushiPathSetting
+        editingSushiPath = true
+    }
+
+    func chooseSushiLauncher() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = String(localized: "integrations.sushi.browse.prompt",
+                              defaultValue: "Select",
+                              comment: "NSOpenPanel button label for choosing the Sushi launcher")
+        panel.message = String(localized: "integrations.sushi.browse.message",
+                               defaultValue: "Choose the sushi launcher.",
+                               comment: "NSOpenPanel message for choosing the Sushi launcher")
+        if panel.runModal() == .OK, let url = panel.url {
+            sushiPathDraft = url.path
+        }
+    }
+
     func bind<T: Equatable>(
         _ binding: Binding<T>,
         save: @escaping () -> Void
@@ -326,6 +375,19 @@ final class IntegrationsScreenVM {
                 self.splashLimitsLoaded   = (self.splashMaxMemoryGb, self.splashSsdCacheGb,
                                              self.splashSparseKvMemoryGb)
                 self.splashMaxConcurrentRequests = it.splashMaxConcurrentRequests.map(String.init) ?? ""
+                self.sushiPathSetting      = it.sushiPath ?? ""
+                self.sushiCtxSize        = Self.numberText(it.sushiCtxSize.map { Double($0) })
+                self.sushiKvQuant       = it.sushiKvQuant ?? "8"
+                self.sushiMtp          = it.sushiMtp ?? true
+                self.sushiMtpHeadKvQuant = it.sushiMtpHeadKvQuant ?? true
+                self.sushiPrefillChunk    = Self.numberText(it.sushiPrefillChunk.map { Double($0) })
+                self.sushiMaxTokens      = Self.numberText(it.sushiMaxTokens.map { Double($0) })
+                self.sushiTemperature   = Self.numberText(it.sushiTemperature)
+                self.sushiPrefixCacheDisk  = it.sushiPrefixCacheDisk ?? "20GB"
+                self.sushiPrefixCacheEntries = Self.numberText(it.sushiPrefixCacheEntries.map { Double($0) })
+                self.sushiPrefixCacheMem   = it.sushiPrefixCacheMem ?? ""
+                self.sushiExtraArgs       = it.sushiExtraArgs ?? ""
+                self.sushiSsdBudgetGb      = Self.numberText(it.sushiSsdBudgetGb)
                 self.transformersEngineEnabled = it.transformersEngineEnabled ?? false
                 self.latestTransformersEnabled = it.latestTransformersEnabled ?? false
             }
@@ -350,6 +412,7 @@ final class IntegrationsScreenVM {
             )
             self.webSearchLoaded = webSearch
             self.splash = settings.externalEngines?.splash
+            self.sushi = settings.externalEngines?.sushi
             self.transformers = settings.externalEngines?.transformers
             if let mcp = settings.mcp {
                 let path = mcp.configPath ?? ""
@@ -422,6 +485,50 @@ final class IntegrationsScreenVM {
             patch.splashMaxMemoryGb = memory
             patch.splashSsdCacheGb = ssd
             patch.splashSparseKvMemoryGb = sparseKv
+        case .sushiPath:
+            patch.sushiPath = Self.trimmed(sushiPathDraft)
+        case .sushiCtxSize:
+            guard let v = Self.intPatch(sushiCtxSize, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiCtxSize = v
+        case .sushiKvQuant:
+            patch.sushiKvQuant = sushiKvQuant
+        case .sushiMtp:
+            patch.sushiMtp = sushiMtp
+        case .sushiMtpHeadKvQuant:
+            patch.sushiMtpHeadKvQuant = sushiMtpHeadKvQuant
+        case .sushiPrefillChunk:
+            guard let v = Self.intPatch(sushiPrefillChunk, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiPrefillChunk = v
+        case .sushiMaxTokens:
+            guard let v = Self.intPatch(sushiMaxTokens, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiMaxTokens = v
+        case .sushiTemperature:
+            guard let v = Self.floatPatch(sushiTemperature, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiTemperature = v
+        case .sushiPrefixCacheDisk:
+            patch.sushiPrefixCacheDisk = sushiPrefixCacheDisk
+        case .sushiPrefixCacheEntries:
+            guard let v = Self.intPatch(sushiPrefixCacheEntries, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiPrefixCacheEntries = v
+        case .sushiPrefixCacheMem:
+            patch.sushiPrefixCacheMem = sushiPrefixCacheMem
+        case .sushiExtraArgs:
+            patch.sushiExtraArgs = sushiExtraArgs
+        case .sushiSsdBudgetGb:
+            guard let v = Self.floatPatch(sushiSsdBudgetGb, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiSsdBudgetGb = v
         case .markitdownEnabled:
             guard !isSavingMarkitdownVisibility, markitdownEnabled != markitdownLoaded.enabled else { return }
             patch.markitdownEnabled = markitdownEnabled
@@ -471,6 +578,9 @@ final class IntegrationsScreenVM {
             case .splashPath:
                 self.editingSplashPath = false
                 // Reload for the launcher status the server resolved.
+                await load(client: client)
+            case .sushiPath:
+                self.editingSushiPath = false
                 await load(client: client)
             case .splashLimits:
                 self.splashLimitsLoaded = (Self.trimmed(splashMaxMemoryGb), Self.trimmed(splashSsdCacheGb),
