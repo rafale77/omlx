@@ -1237,14 +1237,21 @@ def _oxil_pack_engine(model_info: dict) -> str | None:
 
 
 def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list[dict]:
-    """Each external engine and whether it can serve this model."""
+    """Each external engine and whether it can serve this model.
+
+    A GGUF is served only by an external engine, so every engine that can
+    take one is offered; the Mistral5-Nemochonk and Sushi-pack short
+    circuits below are for safetensors checkpoints, where a single engine
+    owns the format.
+    """
     engine_type = model_info.get("engine_type")
-    filename_gguf = model_info.get("model_format") == "gguf" and gguf.is_mistral5_nemochonk_filename(
+    is_gguf = model_info.get("model_format") == "gguf"
+    filename_gguf = is_gguf and gguf.is_mistral5_nemochonk_filename(
         model_info.get("source_path") or model_info.get("model_path") or ""
     )
-    if not filename_gguf and _oxil_pack_engine(model_info):
+    if not is_gguf and _oxil_pack_engine(model_info):
         return [_oxil_engine_option(engine_pool, model_info)]
-    if not filename_gguf and model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
+    if not is_gguf and model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
         return [_sushi_engine_option(engine_pool, model_info)]
     if engine_type not in TRANSFORMERS_ENGINE_TYPES or model_info.get("is_helper"):
         return []
