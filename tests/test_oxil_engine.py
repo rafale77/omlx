@@ -20,6 +20,7 @@ from omlx.engine.oxil import (
     find_oxil_binary,
     inspect_oxil_binary,
     install_oxil,
+    oxil_memory_estimate,
     oxil_native_params,
     resolve_oxil_target,
 )
@@ -114,6 +115,29 @@ def test_config_json_is_not_native_oxil(tmp_path):
     (model / "config.json").write_text(json.dumps({"model_type": "mistral5"}))
     (model / "params.json").write_text(json.dumps({"model_type": "mistral5"}))
     assert oxil_native_params(model) is None
+
+
+def test_gguf_estimate_counts_hybrid_kv_layers(tmp_path, write_gguf):
+    source = write_gguf(
+        tmp_path / "models" / "NemoChonk-Nano-95B-A7B-Preview-IQ3_S.gguf",
+        {
+            "general.architecture": "nemochonk",
+            "nemochonk.block_count": 4,
+            "nemochonk.context_length": 262144,
+            "nemochonk.embedding_length": 3072,
+            "nemochonk.attention.head_count": 16,
+            "nemochonk.attention.head_count_kv": [0, 1, 0, 1],
+            "nemochonk.attention.key_length": 256,
+        },
+        size=4096,
+    )
+    models = discover_models(tmp_path / "models", tmp_path / "gguf")
+    folder = models[source.stem].model_path
+
+    one = oxil_memory_estimate(folder, ctx_size=1)
+    two = oxil_memory_estimate(folder, ctx_size=2)
+    # Two KV layers x K/V x 1 head x 256 values, then tq4.
+    assert two - one == 2 * 2 * 1 * 256 // 2 + 2 * 2 * 1 * 256 // 16
 
 
 def test_find_binary_and_resolve_target(fake_oxil, oxil_model):

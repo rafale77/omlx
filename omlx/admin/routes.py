@@ -1246,9 +1246,7 @@ def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list
     """
     engine_type = model_info.get("engine_type")
     is_gguf = model_info.get("model_format") == "gguf"
-    filename_gguf = is_gguf and gguf.is_mistral5_nemochonk_filename(
-        model_info.get("source_path") or model_info.get("model_path") or ""
-    )
+    nemochonk = is_gguf and gguf.is_nemochonk(model_info.get("config_model_type"))
     if not is_gguf and _oxil_pack_engine(model_info):
         return [_oxil_engine_option(engine_pool, model_info)]
     if not is_gguf and model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
@@ -1293,7 +1291,7 @@ def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list
             "draft_repo": draft_repo,
         }
     ]
-    if not filename_gguf and model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
+    if not nemochonk and model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
         options.append(_sushi_engine_option(engine_pool, model_info))
     if (
         model_info.get("model_format") == "gguf"

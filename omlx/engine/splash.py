@@ -45,7 +45,7 @@ from transformers import AutoTokenizer
 
 from ..api.utils import _consolidate_system_messages
 from ..exceptions import InvalidRequestError
-from ..gguf import SPLIT_VARIANT, tensor_bytes
+from ..gguf import SPLIT_VARIANT, is_nemochonk, tensor_bytes
 from ..oqh.format import CONFIG_KEY as _OQH_CONFIG_KEY
 from ..oqh.format import TRELLIS_VERSION, is_oqh_config
 from ..patches.mlx_vlm_qwen4_exp_compat.residency import qwen4_exp_residency_estimate
@@ -868,6 +868,12 @@ def resolve_splash_target(
         (target, reason). ``target`` is None and ``reason`` says why when
         Splash cannot serve the model.
     """
+    config = _read_config(Path(model_path)) or {}
+    if is_nemochonk(config.get("model_type")):
+        binary, reason = find_splash_binary(configured_binary)
+        if binary is None:
+            return None, reason
+        return SplashTarget(binary, "Mistral-5-Nemochonk-Nano-95B", None), ""
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None, checked
@@ -890,6 +896,9 @@ def splash_draft_to_download(
     draft_candidates: Iterable[str],
 ) -> str | None:
     """The draft repo Splash needs for ``model_path`` when only it is missing."""
+    config = _read_config(Path(model_path)) or {}
+    if is_nemochonk(config.get("model_type")):
+        return None
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None
@@ -978,6 +987,8 @@ def _kv_bytes_per_token(text: dict, kv_format: str) -> int:
     layers = sum(1 for kind in layer_types if kind == "full_attention")
     if text.get("model_type") == _INKLING2_TEXT_TYPE:
         layers = _INKLING2_FULL_ATTENTION_VISITS
+    elif not layers and text.get("kv_layer_count"):
+        layers = text["kv_layer_count"]
     elif not layers:
         layers = text["num_hidden_layers"] // text.get("full_attention_interval", 1)
     values = layers * 2 * text["num_key_value_heads"] * text["head_dim"]
@@ -1610,9 +1621,11 @@ class SplashEngine(BaseEngine):
 
     def _load_tokenizer(self) -> None:
         config = _read_config(self._path) or {}
+        self._model_type = config.get("model_type")
+        if is_nemochonk(config.get("model_type")):
+            return
         tokenizer = _tokenizer_dir(self._path, splash_family(config))
         self._tokenizer = AutoTokenizer.from_pretrained(str(tokenizer))
-        self._model_type = config.get("model_type")
 
     def _serve_command(self, port: int) -> list[str]:
         options = self._options

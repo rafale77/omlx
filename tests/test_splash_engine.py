@@ -804,6 +804,45 @@ class TestGguf:
         tokenizer = AutoTokenizer.from_pretrained(folder)
         assert tokenizer.encode("123") == [vocab.index("123")]
 
+    def test_nemochonk_gguf_resolves_without_a_derived_tokenizer(
+        self, tmp_path, launchers, write_gguf
+    ):
+        # Splash reads the tekken tokenizer from the GGUF header, so the
+        # generated folder carries no tokenizer files and needs no draft.
+        metadata = {
+            "general.architecture": "nemochonk",
+            "nemochonk.block_count": 4,
+            "nemochonk.context_length": 262144,
+            "nemochonk.embedding_length": 3072,
+            "nemochonk.attention.head_count": 16,
+            "nemochonk.attention.head_count_kv": [0, 1, 0, 1],
+            "nemochonk.attention.key_length": 256,
+        }
+        source = write_gguf(
+            tmp_path
+            / "models"
+            / "ISTA-DASLab"
+            / "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf",
+            metadata,
+        )
+
+        models = discover_models(tmp_path / "models", tmp_path / "gguf")
+        folder = Path(models[source.stem].model_path)
+        launchers("splash", version="1.9.3")
+        target, reason = resolve_splash_target(folder, None, [])
+        assert reason == ""
+        assert target.family == "Mistral-5-Nemochonk-Nano-95B"
+        assert target.draft_path is None
+        assert splash_mod.splash_draft_to_download(folder, None, []) is None
+
+        # The hybrid block keeps KV on its two nonzero-head layers only.
+        text = json.loads((folder / "config.json").read_text())["text_config"]
+        assert text["num_key_value_heads"] == 1
+        assert text["kv_layer_count"] == 2
+        one = splash_memory_estimate(folder, None, 1, "bf16")
+        two = splash_memory_estimate(folder, None, 2, "bf16")
+        assert two - one == 2 * 2 * 1 * 256 * 2
+
     def test_qwen4_gguf_resolves_with_a_derived_tokenizer(
         self, tmp_path, monkeypatch, launchers, write_gguf
     ):

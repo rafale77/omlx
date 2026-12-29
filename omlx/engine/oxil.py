@@ -429,9 +429,11 @@ def _kv_bytes_per_token(config: dict[str, Any], kv_quant: str) -> int:
     if layer_types:
         layers = sum(kind == "full_attention" for kind in layer_types)
     else:
-        layers = int(text.get("num_hidden_layers") or 1)
-        interval = int(text.get("full_attention_interval") or 1)
-        layers = max(1, layers // max(1, interval))
+        layers = int(text.get("kv_layer_count") or 0)
+        if not layers:
+            layers = int(text.get("num_hidden_layers") or 1)
+            interval = int(text.get("full_attention_interval") or 1)
+            layers = max(1, layers // max(1, interval))
     heads = int(text.get("num_key_value_heads") or text.get("num_attention_heads") or 1)
     hidden = int(text.get("hidden_size") or heads)
     head_dim = int(text.get("head_dim") or max(1, hidden // heads))

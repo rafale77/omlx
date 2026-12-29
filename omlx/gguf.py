@@ -84,7 +84,7 @@ _HF_MODEL_TYPES = {
 CONFIG_FILE = "config.json"
 _CHAT_TEMPLATE_FILE = "chat_template.jinja"
 _GENERATION_CONFIG_FILE = "generation_config.json"
-_FOLDER_LAYOUT = 9
+_FOLDER_LAYOUT = 10
 
 # The qwen35 pre-tokenizer: Qwen2's letter class extended to combining
 # marks, then byte-level BPE.
@@ -133,6 +133,7 @@ _LAYER_ARRAYS = frozenset(
         "inkling2_loop.attention.head_count",
         "inkling2_loop.attention.head_count_kv",
         "muse-glimmer.attention.sliding_window_pattern",
+        "nemochonk.attention.head_count_kv",
     }
 )
 
@@ -172,6 +173,11 @@ def file_kind(name: str) -> str:
     if base.startswith(("dflash-", "mtp-")):
         return "draft"
     return "gguf"
+
+
+def is_nemochonk(model_type: str | None) -> bool:
+    """Whether a config states the nemochonk architecture of the NemoChonk GGUF."""
+    return model_type == "nemochonk"
 
 
 def projector_rank(name: str) -> tuple[int, str]:
@@ -526,6 +532,13 @@ def derive_config(
         sizes["n_routed_experts"] = sizes.pop("num_experts")
     if muse:
         sizes["intermediate_size"] = field("feed_forward_length")
+    kv = metadata.get(f"{arch}.attention.head_count_kv")
+    if sizes.get("num_key_value_heads") is None and isinstance(kv, list) and kv:
+        heads = {head for head in (_int(count) for count in kv) if head}
+        if len(heads) == 1:
+            head = heads.pop()
+            sizes["num_key_value_heads"] = head
+            sizes["kv_layer_count"] = sum(1 for count in kv if count == head)
     text: dict[str, Any] = {
         key: value for key, value in sizes.items() if value is not None
     }

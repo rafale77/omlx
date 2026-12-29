@@ -694,6 +694,8 @@ class EnginePool:
         if self._distributed_deployment_for_entry(entry) is not None:
             return base
         engine_id = self.external_engine_id(entry.model_id, runtime_settings)
+        if engine_id == "splash" and gguf.is_nemochonk(entry.config_model_type):
+            return entry.estimated_size
         if engine_id == "sushi":
             # Sushi plans its own memory; count weights + KV for its window.
             return self._sushi_wanted_bytes(entry)
@@ -2944,7 +2946,11 @@ class EnginePool:
         requested_context = getattr(model_settings, "max_context_window", None)
         if requested_context:
             requested_context = min(requested_context, target.max_context)
-        budget = self._splash_memory_budget(entry, model_settings, target)
+        if gguf.is_nemochonk(entry.config_model_type):
+            requested_context = None
+            budget = 0
+        else:
+            budget = self._splash_memory_budget(entry, model_settings, target)
         kv_format = target.kv_format_for(integrations.splash_kv_format)
         if requested_context and budget < splash_memory_estimate(
             entry.model_path,
