@@ -2608,6 +2608,12 @@ class EnginePool:
         if oxil_native_params(entry.model_path) is not None:
             return "oxil"
         if entry.model_format == "gguf":
+            for candidate in ("splash", "oxil"):
+                target, _ = self.external_engine_target(
+                    candidate, model_id, model_settings
+                )
+                if target is not None:
+                    return candidate
             return next(iter(EXTERNAL_ENGINES))
         return None
 

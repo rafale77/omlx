@@ -398,14 +398,29 @@ def test_sushi_models_dir_is_scanned(tmp_path, monkeypatch):
     assert (tmp_path / ".sushi" / "models").resolve() not in (
         settings.get_effective_model_dirs()
     )
-def test_sushi_pack_picks_sushi_without_settings(sushi_pack, tmp_path):
+def test_sushi_pack_picks_sushi_without_settings(sushi_pack, tmp_path, monkeypatch):
     from omlx.engine_pool import EnginePool
+    from omlx.settings import GlobalSettings
 
+    # The GGUF probe resolves engines, which reads the integrations settings.
+    monkeypatch.setattr(
+        "omlx.engine_pool.get_global_settings",
+        lambda: GlobalSettings(base_path=tmp_path / "omlx"),
+    )
     pool = EnginePool.__new__(EnginePool)
     pool._entries = {
-        "pack": SimpleNamespace(model_path=str(sushi_pack), model_format="mlx"),
-        "gguf": SimpleNamespace(model_path=str(tmp_path / "x.gguf"), model_format="gguf"),
-        "plain": SimpleNamespace(model_path=str(tmp_path), model_format="mlx"),
+        "pack": SimpleNamespace(
+            model_path=str(sushi_pack), model_format="mlx", is_helper=False
+        ),
+        "gguf": SimpleNamespace(
+            model_path=str(tmp_path / "x.gguf"),
+            model_format="gguf",
+            engine_type="batched",
+            is_helper=False,
+        ),
+        "plain": SimpleNamespace(
+            model_path=str(tmp_path), model_format="mlx", is_helper=False
+        ),
     }
     assert pool.external_engine_id("pack", None) == "sushi"
     assert pool.external_engine_id("gguf", None) == "splash"

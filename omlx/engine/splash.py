@@ -560,6 +560,9 @@ def _text_config(config: dict) -> dict | None:
         return text
     if config.get("model_type") == SPLASH_FAMILIES["Flint"]["model_type"]:
         return config
+    # For generic GGUF models, use the top-level config
+    if config.get("omlx_gguf") is not None:
+        return config
     return None
 
 
@@ -583,6 +586,9 @@ def splash_family(config: dict) -> str | None:
             if key != "num_experts"
         ):
             return name
+    # For GGUF models, allow any architecture to attempt a load
+    if config.get("omlx_gguf") is not None:
+        return "GGUF"
     return None
 
 
@@ -600,6 +606,9 @@ def _version_text(version: tuple[int, int, int]) -> str:
 def _experts_problem(family: str, text: dict, gguf: bool, binary: SplashBinary) -> str:
     """Why Splash cannot serve a model of ``family`` with its routed expert
     count, or ""."""
+    # Generic GGUF models skip the expert count check
+    if family == "GGUF":
+        return ""
     full = SPLASH_FAMILIES[family].get("num_experts")
     experts = text.get("num_experts")
     if full is None or experts in (None, full):
@@ -735,7 +744,7 @@ class SplashTarget:
 
     binary: SplashBinary
     family: str
-    draft_path: Path
+    draft_path: Path | None
 
     @property
     def native_context(self) -> int:
@@ -796,6 +805,26 @@ def _check_model(
         return f"Splash serves {', '.join(others)} and {last} only"
     text = _text_config(config) or {}
     source = _gguf_source(config)
+    # Generic GGUF models skip family-specific checks
+    if family == "GGUF":
+        # For generic GGUF models, check basic requirements
+        if source is not None:
+            # Check for split GGUFs
+            if (
+                len(source.get("parts") or []) > 1
+                and binary.version_tuple < SPLIT_GGUF_VERSION
+            ):
+                return "Split GGUFs need Splash 1.4.0 or later"
+        else:
+            # MLX checkpoints need quantization check
+            problem = _quantization_problem(config, binary, "GGUF")
+            if problem:
+                return problem
+        tokenizer = _tokenizer_dir(path, "GGUF")
+        missing = [name for name in _TOKENIZER_FILES if not (tokenizer / name).is_file()]
+        if missing:
+            return f"Splash needs {', '.join(missing)} in the model folder"
+        return binary, family, text
     minimum = _FAMILY_VERSIONS.get(family)
     if minimum is not None and binary.version_tuple < minimum:
         return f"{family} needs Splash {_version_text(minimum)} or later"
@@ -843,6 +872,9 @@ def resolve_splash_target(
     if isinstance(checked, str):
         return None, checked
     binary, family, text = checked
+    # Generic GGUF models don't need a draft
+    if family == "GGUF":
+        return SplashTarget(binary, family, None), ""
     draft = find_splash_draft(text, draft_candidates)
     if draft is None:
         return None, (
@@ -862,6 +894,9 @@ def splash_draft_to_download(
     if isinstance(checked, str):
         return None
     _, family, text = checked
+    # Generic GGUF models don't need a draft
+    if family == "GGUF":
+        return None
     if find_splash_draft(text, draft_candidates) is not None:
         return None
     return SPLASH_DRAFT_REPOS[family]
@@ -956,7 +991,7 @@ def _kv_bytes_per_token(text: dict, kv_format: str) -> int:
 
 def splash_memory_estimate(
     model_path: str | Path,
-    draft_path: Path,
+    draft_path: Path | None,
     max_context: int | None,
     kv_format: str,
     splash_version: str | None = None,
@@ -973,7 +1008,11 @@ def splash_memory_estimate(
     text = _text_config(_read_config(path) or {}) or {}
     context = max_context or SPLASH_NATIVE_CONTEXT
     kv = _kv_bytes_per_token(text, kv_format) * context
-    draft = int(_safetensors_bytes(draft_path) * _DRAFT_LOAD_RATIO)
+    draft = (
+        int(_safetensors_bytes(draft_path) * _DRAFT_LOAD_RATIO)
+        if draft_path is not None
+        else 0
+    )
     return _weight_bytes(path, splash_version) + draft + _RUNTIME_RESERVE_BYTES + kv
 
 
@@ -1587,8 +1626,13 @@ class SplashEngine(BaseEngine):
             "--model",
             model,
             "--offline",
-            "--draft-model",
-            str(self._target.draft_path.resolve()),
+        ]
+        if self._target.draft_path is not None:
+            command += [
+                "--draft-model",
+                str(self._target.draft_path.resolve()),
+            ]
+        command += [
             "--host",
             "127.0.0.1",
             "--port",
