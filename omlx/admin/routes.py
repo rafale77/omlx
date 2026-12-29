@@ -1239,9 +1239,12 @@ def _oxil_pack_engine(model_info: dict) -> str | None:
 def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list[dict]:
     """Each external engine and whether it can serve this model."""
     engine_type = model_info.get("engine_type")
-    if _oxil_pack_engine(model_info):
+    filename_gguf = model_info.get("model_format") == "gguf" and gguf.is_mistral5_nemochonk_filename(
+        model_info.get("source_path") or model_info.get("model_path") or ""
+    )
+    if not filename_gguf and _oxil_pack_engine(model_info):
         return [_oxil_engine_option(engine_pool, model_info)]
-    if model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
+    if not filename_gguf and model_info.get("config_model_type") == SUSHI_MISTRAL5_MODEL_TYPE:
         return [_sushi_engine_option(engine_pool, model_info)]
     if engine_type not in TRANSFORMERS_ENGINE_TYPES or model_info.get("is_helper"):
         return []
@@ -1283,7 +1286,7 @@ def _external_engines_for_model(engine_pool, model_info: dict, settings) -> list
             "draft_repo": draft_repo,
         }
     ]
-    if model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
+    if not filename_gguf and model_info.get("config_model_type") in SUSHI_MODEL_TYPES:
         options.append(_sushi_engine_option(engine_pool, model_info))
     if (
         model_info.get("model_format") == "gguf"
