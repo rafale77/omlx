@@ -185,6 +185,7 @@ _QWEN4_CONTEXT = 1048576
 _MUSE_FAMILY = "Muse-Glimmer-1.5-30B"
 _MUSE_CONTEXT = 1048576
 _MUSE_TEXT_TYPE = "muse_glimmer_text"
+_NEMOCHONK_FAMILY = "Mistral-5-Nemochonk-Nano-95B"
 SPLASH_INSTALL_HINT = (
     "Splash is not installed: brew install incoai/tap/splash (M3 or later), "
     "or splash-m1 for M1/M2 Macs (https://github.com/paperniuk/splash/releases)"
@@ -328,6 +329,7 @@ SPLASH_DRAFT_REPOS = {
     _INKLING2_FAMILY: "incoai/Inkling-2-Mini-DFlash2",
     _QWEN4_FAMILY: "incoai/Qwen4-35B-A3B-DFlash2",
     _MUSE_FAMILY: "meta-models/Muse-Glimmer-1.5-30B-assistant",
+    _NEMOCHONK_FAMILY: "tlwu/NemoChonk-Nano-95B-A7B-DFlash2",
 }
 
 # Splash quantizes the BF16 DFlash2 draft to 4 bits when it loads it.
@@ -715,6 +717,14 @@ def _quantization_problem(config: dict, binary: SplashBinary, family: str) -> st
 
 def _is_splash_draft(draft: dict, text: dict) -> bool:
     architectures = draft.get("architectures") or []
+    if is_nemochonk(text.get("model_type")):
+        # A nemochonk draft's num_target_layers runs past the GGUF's block
+        # count; Splash's engine validates the taps itself.
+        return (
+            "DFlash2DraftModel" in architectures
+            and draft.get("hidden_size") == text.get("hidden_size")
+            and draft.get("vocab_size") == text.get("vocab_size")
+        )
     target_layers = text.get("num_hidden_layers")
     if text.get("model_type") == _INKLING2_TEXT_TYPE:
         target_layers = _INKLING2_LAYER_VISITS
@@ -873,7 +883,14 @@ def resolve_splash_target(
         binary, reason = find_splash_binary(configured_binary)
         if binary is None:
             return None, reason
-        return SplashTarget(binary, "Mistral-5-Nemochonk-Nano-95B", None), ""
+        text = _text_config(config) or {}
+        draft = find_splash_draft(text, draft_candidates)
+        if draft is None:
+            return None, (
+                f"Splash needs the {_NEMOCHONK_FAMILY} DFlash2 draft "
+                f"({SPLASH_DRAFT_REPOS[_NEMOCHONK_FAMILY]}) in a model directory"
+            )
+        return SplashTarget(binary, _NEMOCHONK_FAMILY, draft), ""
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None, checked
@@ -898,7 +915,10 @@ def splash_draft_to_download(
     """The draft repo Splash needs for ``model_path`` when only it is missing."""
     config = _read_config(Path(model_path)) or {}
     if is_nemochonk(config.get("model_type")):
-        return None
+        text = _text_config(config) or {}
+        if find_splash_draft(text, draft_candidates) is not None:
+            return None
+        return SPLASH_DRAFT_REPOS[_NEMOCHONK_FAMILY]
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None

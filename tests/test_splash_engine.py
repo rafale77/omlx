@@ -804,11 +804,12 @@ class TestGguf:
         tokenizer = AutoTokenizer.from_pretrained(folder)
         assert tokenizer.encode("123") == [vocab.index("123")]
 
-    def test_nemochonk_gguf_resolves_without_a_derived_tokenizer(
+    def test_nemochonk_gguf_resolves_with_a_local_draft(
         self, tmp_path, launchers, write_gguf
     ):
         # Splash reads the tekken tokenizer from the GGUF header, so the
-        # generated folder carries no tokenizer files and needs no draft.
+        # generated folder carries no tokenizer files; its DFlash2 draft must
+        # come from a local model directory.
         metadata = {
             "general.architecture": "nemochonk",
             "nemochonk.block_count": 4,
@@ -830,13 +831,35 @@ class TestGguf:
         folder = Path(models[source.stem].model_path)
         launchers("splash", version="1.9.3")
         target, reason = resolve_splash_target(folder, None, [])
+        assert target is None
+        assert "tlwu/NemoChonk-Nano-95B-A7B-DFlash2" in reason
+        assert (
+            splash_mod.splash_draft_to_download(folder, None, [])
+            == "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
+        )
+
+        # The draft's num_target_layers runs past the GGUF's block count and
+        # Splash's engine accepts it, so oMLX matches on size alone.
+        text = json.loads((folder / "config.json").read_text())["text_config"]
+        draft = tmp_path / "drafts" / "NemoChonk-Nano-95B-A7B-DFlash2"
+        draft.mkdir(parents=True)
+        (draft / "config.json").write_text(
+            json.dumps(
+                {
+                    "architectures": ["DFlash2DraftModel"],
+                    "hidden_size": text["hidden_size"],
+                    "vocab_size": text.get("vocab_size"),
+                    "num_target_layers": 72,
+                }
+            )
+        )
+        target, reason = resolve_splash_target(folder, None, [str(draft)])
         assert reason == ""
         assert target.family == "Mistral-5-Nemochonk-Nano-95B"
-        assert target.draft_path is None
-        assert splash_mod.splash_draft_to_download(folder, None, []) is None
+        assert target.draft_path == draft
+        assert splash_mod.splash_draft_to_download(folder, None, [str(draft)]) is None
 
         # The hybrid block keeps KV on its two nonzero-head layers only.
-        text = json.loads((folder / "config.json").read_text())["text_config"]
         assert text["num_key_value_heads"] == 1
         assert text["kv_layer_count"] == 2
         one = splash_memory_estimate(folder, None, 1, "bf16")
