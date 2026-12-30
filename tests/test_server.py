@@ -303,6 +303,51 @@ async def test_chat_stream_prompt_progress_cancel_closes_engine_stream():
     assert engine.closed
 
 
+class _ReasoningChatEngine:
+    """Fake tokenizer-less engine that streams one reasoning block."""
+
+    tokenizer = None
+
+    async def stream_chat(self, messages, **kwargs):
+        from omlx.engine.base import GenerationOutput
+
+        yield GenerationOutput(
+            text="<think>abcdefghijklmno</think>done",
+            new_text="<think>abcdefghijklmno</think>done",
+            prompt_tokens=10,
+            cached_tokens=0,
+            completion_tokens=20,
+            finished=True,
+            finish_reason="stop",
+        )
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_usage_reasoning_tokens_without_tokenizer():
+    from omlx.api.openai_models import ChatCompletionRequest, Message
+    from omlx.server import stream_chat_completion
+
+    request = ChatCompletionRequest(
+        model="model",
+        messages=[Message(role="user", content="hello")],
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+    payloads = []
+    async for chunk in stream_chat_completion(
+        _ReasoningChatEngine(),
+        [{"role": "user", "content": "hello"}],
+        request,
+        response_id="cc-1",
+    ):
+        body = chunk.removeprefix("data: ").strip()
+        if body != "[DONE]":
+            payloads.append(json.loads(body))
+
+    # 15 reasoning characters at the tokenizer-less ~4-characters-per-token rate.
+    assert payloads[-1]["usage"]["completion_tokens_details"]["reasoning_tokens"] == 3
+
+
 @pytest.mark.asyncio
 async def test_completion_stream_prompt_progress_without_tracker_entry():
     from omlx.api.openai_models import CompletionRequest
