@@ -5445,6 +5445,21 @@ class TestEnginePoolInUseLease:
 
         assert await pool.get_engine("model-a") is engine
 
+    @pytest.mark.asyncio
+    async def test_get_engine_accepts_tokenizerless_splash(self):
+        from omlx.engine.splash import SplashEngine
+
+        pool = _make_pool(ceiling=0)
+        engine = SplashEngine.__new__(SplashEngine)
+        engine._tokenizer = None
+        entry = self._loaded_entry("model-a")
+        entry.engine = engine
+        entry.model_type = "llm"
+        entry.engine_type = "batched"
+        pool._entries = {"model-a": entry}
+
+        assert await pool.get_engine("model-a") is engine
+
 
 class TestResetActivityTracking:
     """Tests for BaseNonStreamingEngine._reset_activity_tracking (#1595)."""

@@ -304,13 +304,9 @@ async def test_chat_stream_prompt_progress_cancel_closes_engine_stream():
 
 
 class _ReasoningChatEngine:
-    """Fake tokenizer-less engine that streams one reasoning block."""
-
     tokenizer = None
 
     async def stream_chat(self, messages, **kwargs):
-        from omlx.engine.base import GenerationOutput
-
         yield GenerationOutput(
             text="<think>abcdefghijklmno</think>done",
             new_text="<think>abcdefghijklmno</think>done",
@@ -344,7 +340,6 @@ async def test_chat_stream_usage_reasoning_tokens_without_tokenizer():
         if body != "[DONE]":
             payloads.append(json.loads(body))
 
-    # 15 reasoning characters at the tokenizer-less ~4-characters-per-token rate.
     assert payloads[-1]["usage"]["completion_tokens_details"]["reasoning_tokens"] == 3
 
 

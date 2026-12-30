@@ -523,6 +523,42 @@ class TestCompatibility:
         (model / "config.json").write_text(json.dumps(config))
         assert resolve_splash_target(model, None, [str(draft)])[0] is not None
 
+    def test_nemochonk_mlx_needs_splash_1_9_3_and_its_draft(self, tmp_path, launchers):
+        text = {
+            **splash_mod.SPLASH_FAMILIES["NemoChonk-Nano-95B-A7B"],
+            "model_type": "mistral_large5",
+        }
+        model = _write_model(tmp_path / "NemoChonk-Nano-95B-A7B-oQ4e-mtp", text)
+        config = json.loads((model / "config.json").read_text())
+        config["model_type"] = "mistral_large5"
+        (model / "config.json").write_text(json.dumps(config))
+        draft = _write_draft(tmp_path / "draft", text, target_layers=72)
+
+        launchers("splash", version="1.9.2")
+        assert resolve_splash_target(model, None, [str(draft)]) == (
+            None,
+            "NemoChonk-Nano-95B-A7B needs Splash 1.9.3 or later",
+        )
+
+        launchers("splash", version="1.9.3")
+        assert splash_mod.splash_draft_to_download(model, None, []) == (
+            "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
+        )
+        target, reason = resolve_splash_target(model, None, [str(draft)])
+        assert reason == ""
+        assert target.family == "NemoChonk-Nano-95B-A7B"
+        assert target.draft_path == draft
+        assert target.max_context == target.native_context == 1048576
+
+        del config["quantization"]
+        (model / "config.json").write_text(json.dumps(config))
+        assert resolve_splash_target(model, None, [str(draft)])[0] is not None
+
+        config["model_type"] = "nemochonk"
+        config["text_config"]["model_type"] = "nemochonk"
+        (model / "config.json").write_text(json.dumps(config))
+        assert resolve_splash_target(model, None, [str(draft)])[0] is None
+
     def test_flash_next_mlx_checkpoint_explains_gguf_requirement(
         self, tmp_path, launchers
     ):
@@ -855,7 +891,7 @@ class TestGguf:
         )
         target, reason = resolve_splash_target(folder, None, [str(draft)])
         assert reason == ""
-        assert target.family == "Mistral-5-Nemochonk-Nano-95B"
+        assert target.family == "NemoChonk-Nano-95B-A7B"
         assert target.draft_path == draft
         assert splash_mod.splash_draft_to_download(folder, None, [str(draft)]) is None
 
@@ -966,6 +1002,107 @@ class TestGguf:
         tokenizer = AutoTokenizer.from_pretrained(folder)
         letter = vocab[0]
         assert tokenizer.encode(letter) == [0]
+
+    def test_nemochonk_gguf_discovers_and_resolves(
+        self, tmp_path, monkeypatch, launchers, write_gguf
+    ):
+        vocab = sorted(pre_tokenizers.ByteLevel.alphabet()) + ["<|end_of_text|>"]
+        family = splash_mod.SPLASH_FAMILIES["NemoChonk-Nano-95B-A7B"]
+        monkeypatch.setitem(family, "vocab_size", len(vocab))
+        kv_heads = [0] * 40
+        for layer in (3, 7, 12, 17, 22, 27, 32, 35):
+            kv_heads[layer] = 1
+        metadata = {
+            "general.architecture": "nemochonk",
+            "nemochonk.block_count": 40,
+            "nemochonk.context_length": 1048576,
+            "nemochonk.embedding_length": 3072,
+            "nemochonk.attention.head_count": 16,
+            "nemochonk.attention.head_count_kv": kv_heads,
+            "nemochonk.attention.key_length": 256,
+            "nemochonk.expert_count": 512,
+            "nemochonk.expert_used_count": 10,
+            "nemochonk.vocab_size": 262144,
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.pre": "tekken-num3",
+            "tokenizer.ggml.tokens": vocab,
+            "tokenizer.ggml.token_type": [1] * (len(vocab) - 1) + [3],
+            "tokenizer.ggml.merges": [],
+        }
+        repo = (
+            tmp_path
+            / "models"
+            / "ISTA-DASLab"
+            / "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF"
+        )
+        source = write_gguf(
+            repo / "NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-IQ3_S.gguf", metadata
+        )
+        write_gguf(
+            repo / "mmproj-BF16.gguf",
+            {"general.architecture": "pixtral"},
+            size=512,
+        )
+
+        models = discover_models(tmp_path / "models", tmp_path / "gguf")
+        folder = Path(models[source.stem].model_path)
+        config = json.loads((folder / "config.json").read_text())
+        text = config["text_config"]
+        assert config["model_type"] == "nemochonk"
+        assert text["num_key_value_heads"] == 1
+        assert text["kv_layer_count"] == 8
+        assert text["max_position_embeddings"] == 1048576
+        assert not any(
+            (folder / name).exists()
+            for name in ("tokenizer.json", "tokenizer_config.json")
+        )
+        assert splash_mod.splash_has_vision(config)
+
+        draft = _write_draft(
+            tmp_path / "draft",
+            {**family, "model_type": "nemochonk"},
+            target_layers=72,
+        )
+        launchers("splash", version="1.9.2")
+        assert resolve_splash_target(folder, None, [str(draft)]) == (
+            None,
+            "NemoChonk-Nano-95B-A7B needs Splash 1.9.3 or later",
+        )
+
+        launchers("splash", version="1.9.3")
+        target, reason = resolve_splash_target(folder, None, [])
+        assert target is None
+        assert "tlwu/NemoChonk-Nano-95B-A7B-DFlash2" in reason
+        assert splash_mod.splash_draft_to_download(folder, None, []) == (
+            "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
+        )
+        target, reason = resolve_splash_target(folder, None, [str(draft)])
+        assert reason == ""
+        assert target.family == "NemoChonk-Nano-95B-A7B"
+        assert target.draft_path == draft
+        assert target.max_context == target.native_context == 1048576
+
+        one = splash_memory_estimate(folder, draft, 1, "bf16")
+        two = splash_memory_estimate(folder, draft, 2, "bf16")
+        assert two - one == 8 * 2 * 1 * 256 * 2
+
+        engine = SplashEngine(
+            model_name=str(folder),
+            model_id=source.stem,
+            target=target,
+            hub_dir=tmp_path / "hub",
+            log_dir=None,
+            options=SplashOptions(),
+        )
+        engine._load_tokenizer()
+        assert engine.tokenizer is None
+        assert engine.model_type == "nemochonk"
+        assert (
+            engine.count_chat_tokens([{"role": "user", "content": "hello world"}]) == 3
+        )
+        command = engine._serve_command(9000)
+        assert command[command.index("--draft-model") + 1] == str(draft.resolve())
+        assert "--language-only" not in command
 
     @pytest.mark.parametrize("layout", ["single", "split", "variant"])
     def test_flash_next_gguf_discovery_draft_and_engine(

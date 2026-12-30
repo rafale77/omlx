@@ -45,7 +45,7 @@ from transformers import AutoTokenizer
 
 from ..api.utils import _consolidate_system_messages
 from ..exceptions import InvalidRequestError
-from ..gguf import SPLIT_VARIANT, is_nemochonk, tensor_bytes
+from ..gguf import SPLIT_VARIANT, tensor_bytes
 from ..oqh.format import CONFIG_KEY as _OQH_CONFIG_KEY
 from ..oqh.format import TRELLIS_VERSION, is_oqh_config
 from ..patches.mlx_vlm_qwen4_exp_compat.residency import qwen4_exp_residency_estimate
@@ -185,7 +185,9 @@ _QWEN4_CONTEXT = 1048576
 _MUSE_FAMILY = "Muse-Glimmer-1.5-30B"
 _MUSE_CONTEXT = 1048576
 _MUSE_TEXT_TYPE = "muse_glimmer_text"
-_NEMOCHONK_FAMILY = "Mistral-5-Nemochonk-Nano-95B"
+_NEMOCHONK_FAMILY = "NemoChonk-Nano-95B-A7B"
+_NEMOCHONK_CONTEXT = 1048576
+_NEMOCHONK_MODEL_TYPES = frozenset({"nemochonk", "mistral_large5"})
 SPLASH_INSTALL_HINT = (
     "Splash is not installed: brew install incoai/tap/splash (M3 or later), "
     "or splash-m1 for M1/M2 Macs (https://github.com/paperniuk/splash/releases)"
@@ -292,6 +294,18 @@ SPLASH_FAMILIES: dict[str, dict[str, Any]] = {
         "num_key_value_heads": 2,
         "head_dim": 128,
     },
+    _NEMOCHONK_FAMILY: {
+        "model_type": _NEMOCHONK_MODEL_TYPES,
+        "max_position_embeddings": _NEMOCHONK_CONTEXT,
+        "hidden_size": 3072,
+        "num_hidden_layers": 40,
+        "vocab_size": 262144,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 1,
+        "head_dim": 256,
+        "num_experts": 512,
+        "num_experts_per_tok": 10,
+    },
 }
 # The first Splash release that serves each family, where later than 1.3.0.
 _FAMILY_VERSIONS = {
@@ -301,6 +315,7 @@ _FAMILY_VERSIONS = {
     _INKLING2_FAMILY: (1, 7, 3),
     _QWEN4_FAMILY: (1, 7, 6),
     _MUSE_FAMILY: (1, 9, 0),
+    _NEMOCHONK_FAMILY: (1, 9, 3),
 }
 _MLX_FAMILY_VERSIONS = {"Flint": (1, 7, 1)}
 # Families Splash loads from GGUFs only, not from MLX checkpoints.
@@ -308,7 +323,7 @@ _GGUF_ONLY_FAMILIES = frozenset({"Qwen3.8-Flash-Next"})
 _TEXT_ONLY_FAMILIES = frozenset({"Flint"})
 # Families without YaRN; a longer --max-context stops their startup.
 _NATIVE_CONTEXT_FAMILIES = frozenset(
-    {"Flint", _INKLING2_FAMILY, _QWEN4_FAMILY, _MUSE_FAMILY}
+    {"Flint", _INKLING2_FAMILY, _QWEN4_FAMILY, _MUSE_FAMILY, _NEMOCHONK_FAMILY}
 )
 _OWN_VISION_FAMILIES = frozenset({_INKLING2_FAMILY, _MUSE_FAMILY})
 _PLE_STREAM_FAMILIES = frozenset({"Qwen3.8-Flash-Next", _QWEN4_FAMILY})
@@ -574,6 +589,10 @@ def splash_family(config: dict) -> str | None:
     The routed expert count is not compared: a pruned GGUF keeps fewer
     experts than its family (_experts_problem).
     """
+    if config.get("model_type") == "nemochonk":
+        if _gguf_source(config) is None:
+            return None
+        return _NEMOCHONK_FAMILY
     text = _text_config(config)
     if text is None:
         return None
@@ -684,6 +703,9 @@ def _quantization_problem(config: dict, binary: SplashBinary, family: str) -> st
                 f"Splash {minimum} or later is required"
             )
         return ""
+    if family == _NEMOCHONK_FAMILY:
+        # Splash 1.9.3 validates NemoChonk's MLX quantization formats itself.
+        return ""
     quant = config.get("quantization")
     if not isinstance(quant, dict):
         quant_config = config.get("quantization_config") or {}
@@ -717,9 +739,7 @@ def _quantization_problem(config: dict, binary: SplashBinary, family: str) -> st
 
 def _is_splash_draft(draft: dict, text: dict) -> bool:
     architectures = draft.get("architectures") or []
-    if is_nemochonk(text.get("model_type")):
-        # A nemochonk draft's num_target_layers runs past the GGUF's block
-        # count; Splash's engine validates the taps itself.
+    if text.get("model_type") in _NEMOCHONK_MODEL_TYPES:
         return (
             "DFlash2DraftModel" in architectures
             and draft.get("hidden_size") == text.get("hidden_size")
@@ -764,6 +784,8 @@ class SplashTarget:
             return _QWEN4_CONTEXT
         if self.family == _MUSE_FAMILY:
             return _MUSE_CONTEXT
+        if self.family == _NEMOCHONK_FAMILY:
+            return _NEMOCHONK_CONTEXT
         return SPLASH_NATIVE_CONTEXT
 
     @property
@@ -857,10 +879,13 @@ def _check_model(
         problem = _quantization_problem(config, binary, family)
         if problem:
             return problem
-    tokenizer = _tokenizer_dir(path, family)
-    missing = [name for name in _TOKENIZER_FILES if not (tokenizer / name).is_file()]
-    if missing:
-        return f"Splash needs {', '.join(missing)} in the model folder"
+    if family != _NEMOCHONK_FAMILY or source is None:
+        tokenizer = _tokenizer_dir(path, family)
+        missing = [
+            name for name in _TOKENIZER_FILES if not (tokenizer / name).is_file()
+        ]
+        if missing:
+            return f"Splash needs {', '.join(missing)} in the model folder"
     return binary, family, text
 
 
@@ -878,19 +903,6 @@ def resolve_splash_target(
         (target, reason). ``target`` is None and ``reason`` says why when
         Splash cannot serve the model.
     """
-    config = _read_config(Path(model_path)) or {}
-    if is_nemochonk(config.get("model_type")):
-        binary, reason = find_splash_binary(configured_binary)
-        if binary is None:
-            return None, reason
-        text = _text_config(config) or {}
-        draft = find_splash_draft(text, draft_candidates)
-        if draft is None:
-            return None, (
-                f"Splash needs the {_NEMOCHONK_FAMILY} DFlash2 draft "
-                f"({SPLASH_DRAFT_REPOS[_NEMOCHONK_FAMILY]}) in a model directory"
-            )
-        return SplashTarget(binary, _NEMOCHONK_FAMILY, draft), ""
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None, checked
@@ -913,12 +925,6 @@ def splash_draft_to_download(
     draft_candidates: Iterable[str],
 ) -> str | None:
     """The draft repo Splash needs for ``model_path`` when only it is missing."""
-    config = _read_config(Path(model_path)) or {}
-    if is_nemochonk(config.get("model_type")):
-        text = _text_config(config) or {}
-        if find_splash_draft(text, draft_candidates) is not None:
-            return None
-        return SPLASH_DRAFT_REPOS[_NEMOCHONK_FAMILY]
     checked = _check_model(Path(model_path), configured_binary)
     if isinstance(checked, str):
         return None
@@ -1005,10 +1011,10 @@ def _weight_bytes(path: Path, splash_version: str | None = None) -> int:
 def _kv_bytes_per_token(text: dict, kv_format: str) -> int:
     layer_types = text.get("layer_types") or []
     layers = sum(1 for kind in layer_types if kind == "full_attention")
-    if text.get("model_type") == _INKLING2_TEXT_TYPE:
-        layers = _INKLING2_FULL_ATTENTION_VISITS
-    elif not layers and text.get("kv_layer_count"):
+    if text.get("kv_layer_count") is not None:
         layers = text["kv_layer_count"]
+    elif text.get("model_type") == _INKLING2_TEXT_TYPE:
+        layers = _INKLING2_FULL_ATTENTION_VISITS
     elif not layers:
         layers = text["num_hidden_layers"] // text.get("full_attention_interval", 1)
     values = layers * 2 * text["num_key_value_heads"] * text["head_dim"]
@@ -1642,7 +1648,11 @@ class SplashEngine(BaseEngine):
     def _load_tokenizer(self) -> None:
         config = _read_config(self._path) or {}
         self._model_type = config.get("model_type")
-        if is_nemochonk(config.get("model_type")):
+        if (
+            config.get("model_type") == "nemochonk"
+            and _gguf_source(config) is not None
+        ):
+            self._tokenizer = None
             return
         tokenizer = _tokenizer_dir(self._path, splash_family(config))
         self._tokenizer = AutoTokenizer.from_pretrained(str(tokenizer))
@@ -2065,7 +2075,6 @@ class SplashEngine(BaseEngine):
         self, messages, tools=None, chat_template_kwargs=None, is_partial=None
     ) -> int:
         if self._tokenizer is None:
-            # ~4 characters per token for English text and code.
             return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
         # The local template can reject a later system message that Splash
         # renders in place; the folded form has the same text.

@@ -5994,7 +5994,6 @@ def _estimate_reasoning_tokens(
         return 0
     text = reasoning_text.strip()
     if tokenizer is None:
-        # Tokenizer-less engines count at ~4 characters per token elsewhere.
         return min(max(1, len(text) // 4), completion_tokens)
     token_ids = tokenizer.encode(text, add_special_tokens=False)
     return min(len(token_ids), completion_tokens)
