@@ -3,8 +3,9 @@
 
 Splash (https://github.com/incoai/splash) runs Qwen3.8-27B,
 Qwen3.6-35B-A3B, Qwen3.5-122B-A10B (Ornith-1.5-122B), Qwen3.8-Flash-Next,
-Flint, Inkling-2-Mini, Qwen4-35B-A3B and Muse-Glimmer-1.5-30B on its own
-Metal engine with DFlash2 speculative decoding.
+Flint, Inkling-2-Mini, Qwen4-35B-A3B, Muse-Glimmer-1.5-30B and
+NemoChonk-Nano-95B-A7B on its own Metal engine with DFlash2 speculative
+decoding.
 It is a separate program, so this engine does not load weights in-process.
 ``start()`` stages the oMLX model folder as an entry of a private Hugging Face
 cache, launches ``splash serve --offline`` for it on a loopback port and
@@ -43,8 +44,8 @@ from typing import Any
 import httpx
 from transformers import AutoTokenizer
 
-from ..api.utils import _consolidate_system_messages
-from ..exceptions import InvalidRequestError
+from ..api.utils import _consolidate_system_messages, has_nonleading_system_message
+from ..exceptions import InvalidRequestError, RequestAbortedError
 from ..gguf import SPLIT_VARIANT, tensor_bytes
 from ..oqh.format import CONFIG_KEY as _OQH_CONFIG_KEY
 from ..oqh.format import TRELLIS_VERSION, is_oqh_config
@@ -187,6 +188,7 @@ _MUSE_CONTEXT = 1048576
 _MUSE_TEXT_TYPE = "muse_glimmer_text"
 _NEMOCHONK_FAMILY = "NemoChonk-Nano-95B-A7B"
 _NEMOCHONK_CONTEXT = 1048576
+_NEMOCHONK_DRAFT_TARGET_LAYERS = 72
 _NEMOCHONK_MODEL_TYPES = frozenset({"nemochonk", "mistral_large5"})
 SPLASH_INSTALL_HINT = (
     "Splash is not installed: brew install incoai/tap/splash (M3 or later), "
@@ -319,14 +321,15 @@ _FAMILY_VERSIONS = {
 }
 _MLX_FAMILY_VERSIONS = {"Flint": (1, 7, 1)}
 # Families Splash loads from GGUFs only, not from MLX checkpoints.
-_GGUF_ONLY_FAMILIES = frozenset({"Qwen3.8-Flash-Next"})
+_GGUF_ONLY_FAMILIES = frozenset({"Qwen3.8-Flash-Next", _NEMOCHONK_FAMILY})
 _TEXT_ONLY_FAMILIES = frozenset({"Flint"})
 # Families without YaRN; a longer --max-context stops their startup.
 _NATIVE_CONTEXT_FAMILIES = frozenset(
     {"Flint", _INKLING2_FAMILY, _QWEN4_FAMILY, _MUSE_FAMILY, _NEMOCHONK_FAMILY}
 )
-_OWN_VISION_FAMILIES = frozenset({_INKLING2_FAMILY, _MUSE_FAMILY})
+_OWN_VISION_FAMILIES = frozenset({_INKLING2_FAMILY, _MUSE_FAMILY, _NEMOCHONK_FAMILY})
 _PLE_STREAM_FAMILIES = frozenset({"Qwen3.8-Flash-Next", _QWEN4_FAMILY})
+EXPERT_STREAM_FAMILIES = frozenset({_NEMOCHONK_FAMILY})
 _OQH_V2_FAMILIES = frozenset({_QWEN4_FAMILY})
 _TOKENIZER_FILES = ("tokenizer.json", "tokenizer_config.json")
 _SHARD_INDEX = "model.safetensors.index.json"
@@ -750,6 +753,8 @@ def _is_splash_draft(draft: dict, text: dict) -> bool:
         target_layers = _INKLING2_LAYER_VISITS
     elif splash_family({"text_config": text}) == _QWEN4_FAMILY:
         target_layers = None
+    elif text.get("model_type") == "nemochonk":
+        target_layers = _NEMOCHONK_DRAFT_TARGET_LAYERS
     return (
         "DFlash2DraftModel" in architectures
         and draft.get("hidden_size") == text.get("hidden_size")
@@ -1018,12 +1023,14 @@ def _kv_bytes_per_token(text: dict, kv_format: str) -> int:
     elif not layers:
         layers = text["num_hidden_layers"] // text.get("full_attention_interval", 1)
     values = layers * 2 * text["num_key_value_heads"] * text["head_dim"]
+    index_dim = text.get("index_head_dim")
+    index = layers * (index_dim + 4) if index_dim else 0
     if kv_format == "bf16":
-        return values * 2
+        return values * 2 + index
     # int8 pages carry one 1-byte scale per 64 values.
     if kv_format == "int8":
-        return values + values // 64
-    return values // 2 + values // 16
+        return values + values // 64 + index
+    return values // 2 + values // 16 + index
 
 
 def splash_memory_estimate(
@@ -1290,6 +1297,7 @@ class _LiveRequest:
     last_token_at: float | None = None
     generated_tokens: int = 0
     decode_marks: DecodeMarks = ()
+    abort_reason: str | None = None
 
     def add_progress(self, progress: dict[str, Any]) -> None:
         self.prompt_tokens = int(progress.get("total", self.prompt_tokens))
@@ -1527,6 +1535,7 @@ class SplashEngine(BaseEngine):
     # Splash validates and enforces response_format in its own engine.
     supports_native_response_format = True
     handles_tool_choice = True
+    enforces_strict_tools = True
 
     def __init__(
         self,
@@ -1747,12 +1756,7 @@ class SplashEngine(BaseEngine):
         await asyncio.to_thread(stage_model, self._path, self._repo_id, self._hub_dir)
         port = _free_port()
         self._base_url = f"http://127.0.0.1:{port}"
-        self._client = httpx.AsyncClient(
-            base_url=self._base_url,
-            headers={"Authorization": f"Bearer {self._api_key}"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
-            trust_env=False,
-        )
+        self._client = self._new_client()
         command = self._serve_command(port)
         if self._options.cache_dir is not None and self._options.cache_disk_bytes:
             self._options.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -1774,9 +1778,26 @@ class SplashEngine(BaseEngine):
             await self._wait_until_ready()
             await self._refresh_status()
             self._status_task = asyncio.create_task(self._poll_status())
-        except BaseException:
+        except BaseException as error:
             await self.stop()
-            raise
+            if f"--max-context {self._options.max_context} exceeds" not in str(error):
+                raise
+            logger.warning(
+                "Splash: the memory budget cannot hold the %d-token context of "
+                "%s; letting Splash fit the context to the budget",
+                self._options.max_context,
+                self._model_id,
+            )
+            self._options = replace(self._options, max_context=None)
+            await self.start()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self._base_url,
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            trust_env=False,
+        )
 
     async def _refresh_status(self) -> None:
         """Keep the last /status snapshot for the synchronous getters."""
@@ -1903,6 +1924,19 @@ class SplashEngine(BaseEngine):
             body["cache_salt"] = uuid.uuid4().hex
         return body
 
+    async def abort_all_requests(
+        self, *, reason: str | None = None, error_code: str | None = None
+    ) -> int:
+        """End the proxied requests; Splash cancels one when its connection closes."""
+        if reason is None or self._client is None:
+            return 0
+        aborted = len(self._live)
+        for live in self._live.values():
+            live.abort_reason = reason
+        client, self._client = self._client, self._new_client()
+        await client.aclose()
+        return aborted
+
     async def _stream(
         self,
         body: dict[str, Any],
@@ -1939,6 +1973,10 @@ class SplashEngine(BaseEngine):
                         f"Splash returned HTTP {response.status_code}: {detail[:500]}"
                     )
                 async for chunk in self._chunks(response):
+                    if live.abort_reason is not None:
+                        raise RequestAbortedError(
+                            live.abort_reason, request_id=request_id
+                        )
                     state.usage = chunk.get("usage") or state.usage
                     if isinstance(chunk.get("prompt_progress"), dict):
                         live.add_progress(chunk["prompt_progress"])
@@ -1972,6 +2010,10 @@ class SplashEngine(BaseEngine):
                             generated_at=now,
                         )
             yield self._final_output(state)
+        except httpx.HTTPError as e:
+            if live.abort_reason is None:
+                raise
+            raise RequestAbortedError(live.abort_reason, request_id=request_id) from e
         finally:
             self._live.pop(request_id, None)
             tracker.remove(request_id)
@@ -2076,30 +2118,77 @@ class SplashEngine(BaseEngine):
     ) -> int:
         if self._tokenizer is None:
             return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
-        # The local template can reject a later system message that Splash
-        # renders in place; the folded form has the same text.
-        messages = _consolidate_system_messages(messages)
+        prompt_ids = self._chat_prompt_ids(messages, tools, chat_template_kwargs)
+        if prompt_ids is None:
+            return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
+        return len(prompt_ids)
+
+    def _chat_prompt_ids(
+        self,
+        messages,
+        tools=None,
+        chat_template_kwargs=None,
+        add_generation_prompt: bool = True,
+    ) -> list[int] | None:
+        renderings = [messages]
+        if has_nonleading_system_message(messages):
+            renderings.append(_consolidate_system_messages(messages))
         template = dict(chat_template_kwargs or {})
         attempts = (
             template,
             {k: v for k, v in template.items() if k != "reasoning_effort"},
         )
-        for attempt in attempts:
-            try:
-                ids = self._tokenizer.apply_chat_template(
-                    messages,
-                    tools=tools,
-                    add_generation_prompt=True,
-                    tokenize=True,
-                    **attempt,
-                )
-                # Newer transformers return a BatchEncoding, not a list of ids.
-                return len(ids["input_ids"] if hasattr(ids, "keys") else ids)
-            except Exception:  # an effort value this template rejects
-                logger.debug("Splash: chat template token count failed", exc_info=True)
+        for rendering in renderings:
+            for attempt in attempts:
+                try:
+                    ids = self._tokenizer.apply_chat_template(
+                        rendering,
+                        tools=tools,
+                        add_generation_prompt=add_generation_prompt,
+                        tokenize=True,
+                        **attempt,
+                    )
+                    # transformers: newer versions return a BatchEncoding, not ids.
+                    return ids["input_ids"] if hasattr(ids, "keys") else ids
+                except Exception:
+                    logger.debug(
+                        "Splash: chat template tokenize failed", exc_info=True
+                    )
+        return None
+
+    async def tokenize_chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict] | None = None,
+        chat_template_kwargs: dict[str, Any] | None = None,
+        is_partial: bool | None = None,
+        add_generation_prompt: bool | None = None,
+        add_special_tokens: bool | None = None,
+    ) -> list[int]:
+        ids = self._chat_prompt_ids(
+            messages,
+            tools,
+            chat_template_kwargs,
+            add_generation_prompt=(
+                True if add_generation_prompt is None else add_generation_prompt
+            ),
+        )
+        if ids is None:
+            raise NotImplementedError(
+                "Splash: the chat template could not render token IDs"
+            )
+        return ids
+
+    def count_chat_tokens(
+        self, messages, tools=None, chat_template_kwargs=None, is_partial=None
+    ) -> int:
+        ids = self._chat_prompt_ids(messages, tools, chat_template_kwargs)
+        if ids is not None:
+            return len(ids)
         # Count the text only: an image's base64 payload is not prompt text.
         return sum(
-            len(self._tokenizer.encode(_text_of(m.get("content")))) for m in messages
+            len(self._tokenizer.encode(_text_of(m.get("content"))))
+            for m in _consolidate_system_messages(messages)
         )
 
     # -- plain completions -----------------------------------------------------------
@@ -2270,13 +2359,17 @@ class SplashEngine(BaseEngine):
 
         Splash keeps its weights in Metal buffers that the process footprint
         may not charge in full. The Metal memory Splash reports covers them;
-        before the first status snapshot, the weights' size on disk stands in.
+        before the first status snapshot, the weights' size on disk stands in,
+        up to the budget: a model that streams from the SSD can be larger.
         """
         pids = self._group_pids()
         if not pids:
             return 0
         footprint = sum(get_phys_footprint(pid) for pid in pids)
-        floor = self._reported_memory("current_bytes") or self._weights_bytes()
+        floor = self._reported_memory("current_bytes")
+        if not floor:
+            floor = self._weights_bytes()
+            floor = min(floor, self._options.max_memory_bytes or floor)
         return max(footprint, floor)
 
     def _count_tokens(self, text: str) -> int:

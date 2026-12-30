@@ -66,7 +66,7 @@ Unloading the model stops the Splash process. Splash runs in its own process gro
 | Integrations → Exact cached states (Splash 1.7.0+) | on adds `--cached-states exact`, which restores a cached recurrent state bit for bit instead of from int8 codes. A state takes about four times the memory and SSD space, and the SSD cache starts cold after a switch. Models without recurrent state are unaffected |
 | Integrations → Concurrent requests (Splash 1.7.1+; Auto: Splash's default of 4) | `--max-concurrent-requests`, 1-8 before Splash 1.9.0 and 1-64 from that release on; requests beyond it wait in Splash's queue |
 | Model's LoRA adapter (Splash 1.8.1+) | `--lora`; PEFT adapters only. With an older Splash the model does not load while an adapter is set |
-| `reasoning_effort`, `enable_thinking: false` | `reasoning_effort` (`enable_thinking: false` becomes `none`); Flint and Inkling-2-Mini can still reason with thinking off, while Muse Glimmer and Mistral 5 Nano use low effort |
+| `reasoning_effort`, `enable_thinking: false` | `reasoning_effort` (`enable_thinking: false` becomes `none`); Flint and Inkling-2-Mini can still reason with thinking off, Muse Glimmer uses low effort, and Mistral 5 Nano then uses `low` |
 | Anthropic `output_config.effort` | `reasoning_effort`, only at the levels Splash knows (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) and their aliases; a numeric effort is ignored, and `thinking: disabled` or `enable_thinking: false` makes it `none` |
 | `response_format` (JSON object / JSON schema) | enforced by Splash itself, no prompt injection |
 
@@ -88,7 +88,7 @@ With Splash 1.4.0 or later, MoE models can stream their experts from SSD when th
 
 ## Benchmarks
 
-The admin benchmark runs on Splash models through Splash's chat API, with thinking off (Flint and Inkling-2-Mini may still reason), a unique prefix on every prompt so Splash's prefix cache cannot skew prefill, and the Splash process group's peak memory. Splash results are not uploaded to omlx.ai.
+The admin benchmark runs on Splash models through Splash's chat API, with thinking off (Flint, Inkling-2-Mini and Mistral 5 Nano may still reason), a unique prefix on every prompt so Splash's prefix cache cannot skew prefill, and the Splash process group's peak memory. Splash results are not uploaded to omlx.ai.
 
 ## Limits
 
