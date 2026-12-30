@@ -5429,6 +5429,22 @@ class TestEnginePoolInUseLease:
         with pytest.raises(ModelLoadingError, match="usable tokenizer"):
             await pool.get_engine("model-a")
 
+    @pytest.mark.asyncio
+    async def test_get_engine_accepts_external_engine_without_tokenizer(self):
+        """External engines estimate token counts, so they load without one."""
+        from omlx.engine.oxil import OxilEngine
+
+        pool = _make_pool(ceiling=0)
+        engine = OxilEngine.__new__(OxilEngine)
+        engine._tokenizer = None
+        entry = self._loaded_entry("model-a")
+        entry.engine = engine
+        entry.model_type = "llm"
+        entry.engine_type = "batched"
+        pool._entries = {"model-a": entry}
+
+        assert await pool.get_engine("model-a") is engine
+
 
 class TestResetActivityTracking:
     """Tests for BaseNonStreamingEngine._reset_activity_tracking (#1595)."""

@@ -2044,6 +2044,9 @@ class SplashEngine(BaseEngine):
     def count_chat_tokens(
         self, messages, tools=None, chat_template_kwargs=None, is_partial=None
     ) -> int:
+        if self._tokenizer is None:
+            # ~4 characters per token for English text and code.
+            return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
         # The local template can reject a later system message that Splash
         # renders in place; the folded form has the same text.
         messages = _consolidate_system_messages(messages)

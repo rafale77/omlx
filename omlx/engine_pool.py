@@ -3057,6 +3057,10 @@ class EnginePool:
                 model_id,
                 f"Model '{model_id}' did not return a loaded engine.",
             )
+        if isinstance(engine, SplashEngine):
+            # External engines estimate token counts when the checkpoint has
+            # no Hugging Face tokenizer files, so they load without one.
+            return
         llm_engine_types = [BaseEngine]
         if isinstance(VLMBatchedEngine, type):
             llm_engine_types.append(VLMBatchedEngine)

@@ -843,6 +843,16 @@ class TestGguf:
         two = splash_memory_estimate(folder, None, 2, "bf16")
         assert two - one == 2 * 2 * 1 * 256 * 2
 
+    def test_token_count_estimates_without_a_tokenizer(self, tmp_path):
+        # A NemoChonk GGUF folder carries no tokenizer files, so the engine
+        # skips the tokenizer and estimates prompt counts instead.
+        engine = _engine(tmp_path)
+        engine._tokenizer = None
+
+        assert (
+            engine.count_chat_tokens([{"role": "user", "content": "hello world"}]) == 3
+        )
+
     def test_qwen4_gguf_resolves_with_a_derived_tokenizer(
         self, tmp_path, monkeypatch, launchers, write_gguf
     ):
