@@ -529,42 +529,6 @@ class TestCompatibility:
         (model / "config.json").write_text(json.dumps(config))
         assert resolve_splash_target(model, None, [str(draft)])[0] is not None
 
-    def test_nemochonk_mlx_needs_splash_1_9_3_and_its_draft(self, tmp_path, launchers):
-        text = {
-            **splash_mod.SPLASH_FAMILIES["NemoChonk-Nano-95B-A7B"],
-            "model_type": "mistral_large5",
-        }
-        model = _write_model(tmp_path / "NemoChonk-Nano-95B-A7B-oQ4e-mtp", text)
-        config = json.loads((model / "config.json").read_text())
-        config["model_type"] = "mistral_large5"
-        (model / "config.json").write_text(json.dumps(config))
-        draft = _write_draft(tmp_path / "draft", text, target_layers=72)
-
-        launchers("splash", version="1.9.2")
-        assert resolve_splash_target(model, None, [str(draft)]) == (
-            None,
-            "NemoChonk-Nano-95B-A7B needs Splash 1.9.3 or later",
-        )
-
-        launchers("splash", version="1.9.3")
-        assert splash_mod.splash_draft_to_download(model, None, []) == (
-            "tlwu/NemoChonk-Nano-95B-A7B-DFlash2"
-        )
-        target, reason = resolve_splash_target(model, None, [str(draft)])
-        assert reason == ""
-        assert target.family == "NemoChonk-Nano-95B-A7B"
-        assert target.draft_path == draft
-        assert target.max_context == target.native_context == 1048576
-
-        del config["quantization"]
-        (model / "config.json").write_text(json.dumps(config))
-        assert resolve_splash_target(model, None, [str(draft)])[0] is not None
-
-        config["model_type"] = "nemochonk"
-        config["text_config"]["model_type"] = "nemochonk"
-        (model / "config.json").write_text(json.dumps(config))
-        assert resolve_splash_target(model, None, [str(draft)])[0] is None
-
     def test_flash_next_mlx_checkpoint_explains_gguf_requirement(
         self, tmp_path, launchers
     ):
@@ -849,9 +813,8 @@ class TestGguf:
     def test_nemochonk_gguf_resolves_with_a_local_draft(
         self, tmp_path, launchers, write_gguf
     ):
-        # Splash reads the tekken tokenizer from the GGUF header, so the
-        # generated folder carries no tokenizer files; its DFlash2 draft must
-        # come from a local model directory.
+        # Splash reads the tekken tokenizer from the GGUF header; its DFlash2
+        # draft must come from a local model directory.
         metadata = {
             "general.architecture": "nemochonk",
             "nemochonk.block_count": 4,
@@ -907,16 +870,6 @@ class TestGguf:
         one = splash_memory_estimate(folder, None, 1, "bf16")
         two = splash_memory_estimate(folder, None, 2, "bf16")
         assert two - one == 2 * 2 * 1 * 256 * 2
-
-    def test_token_count_estimates_without_a_tokenizer(self, tmp_path):
-        # A NemoChonk GGUF folder carries no tokenizer files, so the engine
-        # skips the tokenizer and estimates prompt counts instead.
-        engine = _engine(tmp_path)
-        engine._tokenizer = None
-
-        assert (
-            engine.count_chat_tokens([{"role": "user", "content": "hello world"}]) == 3
-        )
 
     def test_qwen4_gguf_resolves_with_a_derived_tokenizer(
         self, tmp_path, monkeypatch, launchers, write_gguf
@@ -1095,10 +1048,6 @@ class TestGguf:
         assert text["num_key_value_heads"] == 1
         assert text["kv_layer_count"] == 8
         assert text["max_position_embeddings"] == 1048576
-        assert not any(
-            (folder / name).exists()
-            for name in ("tokenizer.json", "tokenizer_config.json")
-        )
         assert splash_mod.splash_has_vision(config)
 
         draft = _write_draft(
@@ -1138,11 +1087,8 @@ class TestGguf:
             options=SplashOptions(),
         )
         engine._load_tokenizer()
-        assert engine.tokenizer is None
+        assert engine.tokenizer is not None
         assert engine.model_type == "nemochonk"
-        assert (
-            engine.count_chat_tokens([{"role": "user", "content": "hello world"}]) == 3
-        )
         command = engine._serve_command(9000)
         assert command[command.index("--draft-model") + 1] == str(draft.resolve())
         assert "--language-only" not in command

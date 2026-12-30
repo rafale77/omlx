@@ -1656,15 +1656,9 @@ class SplashEngine(BaseEngine):
 
     def _load_tokenizer(self) -> None:
         config = _read_config(self._path) or {}
-        self._model_type = config.get("model_type")
-        if (
-            config.get("model_type") == "nemochonk"
-            and _gguf_source(config) is not None
-        ):
-            self._tokenizer = None
-            return
         tokenizer = _tokenizer_dir(self._path, splash_family(config))
         self._tokenizer = AutoTokenizer.from_pretrained(str(tokenizer))
+        self._model_type = config.get("model_type")
 
     def _serve_command(self, port: int) -> list[str]:
         options = self._options
@@ -2116,12 +2110,14 @@ class SplashEngine(BaseEngine):
     def count_chat_tokens(
         self, messages, tools=None, chat_template_kwargs=None, is_partial=None
     ) -> int:
-        if self._tokenizer is None:
-            return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
-        prompt_ids = self._chat_prompt_ids(messages, tools, chat_template_kwargs)
-        if prompt_ids is None:
-            return sum(len(_text_of(m.get("content"))) for m in messages) // 4 + 1
-        return len(prompt_ids)
+        ids = self._chat_prompt_ids(messages, tools, chat_template_kwargs)
+        if ids is not None:
+            return len(ids)
+        # Count the text only: an image's base64 payload is not prompt text.
+        return sum(
+            len(self._tokenizer.encode(_text_of(m.get("content"))))
+            for m in _consolidate_system_messages(messages)
+        )
 
     def _chat_prompt_ids(
         self,
@@ -2178,18 +2174,6 @@ class SplashEngine(BaseEngine):
                 "Splash: the chat template could not render token IDs"
             )
         return ids
-
-    def count_chat_tokens(
-        self, messages, tools=None, chat_template_kwargs=None, is_partial=None
-    ) -> int:
-        ids = self._chat_prompt_ids(messages, tools, chat_template_kwargs)
-        if ids is not None:
-            return len(ids)
-        # Count the text only: an image's base64 payload is not prompt text.
-        return sum(
-            len(self._tokenizer.encode(_text_of(m.get("content"))))
-            for m in _consolidate_system_messages(messages)
-        )
 
     # -- plain completions -----------------------------------------------------------
 
