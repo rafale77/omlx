@@ -233,11 +233,41 @@
                     splash_max_concurrent_requests: null,
                     splash_strict_thinking: false,
                     splash_exact_cached_states: false,
+                    sushi_path: null,
+                    sushi_ctx_size: 500000,
+                    sushi_kv_quant: '8',
+                    sushi_mtp: true,
+                    sushi_mtp_head_kv_quant: true,
+                    sushi_prefill_chunk: 2048,
+                    sushi_max_tokens: 64000,
+                    sushi_temperature: 1.0,
+                    sushi_prefix_cache_disk: '20GB',
+                    sushi_prefix_cache_entries: 1,
+                    sushi_prefix_cache_mem: null,
+                    sushi_extra_args: '',
+                    sushi_ssd_budget_gb: null,
+                    sushi_auto_install: true,
+                    sushi_auto_wired_limit: true,
+                    sushi_scan_models_dir: true,
+                    oxil_path: null,
+                    oxil_kv_quant: 'tq4',
+                    oxil_memory_ceiling_gib: null,
+                    oxil_dflash: true,
+                    oxil_dflash_dir: null,
+                    oxil_mtp: true,
+                    oxil_ssd_cache_dir: null,
+                    oxil_no_ssd_cache: false,
+                    oxil_ssd_max_gb: 12,
+                    oxil_max_batch_size: null,
+                    oxil_extra_args: '',
+                    oxil_auto_install: false,
                     transformers_engine_enabled: false,
                     latest_transformers_enabled: false,
                 },
                 external_engines: {
                     splash: { available: false, path: null, auto_detected: null, version: null, label: null, reason: '', install_hint: '', models: [] },
+                    sushi: { available: false, path: null, auto_detected: null, version: null, label: null, reason: '', install_hint: '', models: [] },
+                    oxil: { available: false, path: null, auto_detected: null, version: null, label: null, reason: '', install_hint: '', models: [] },
                     transformers: {
                         torch_version: null,
                         restart_required: false,
@@ -255,6 +285,10 @@
             // Splash launcher path row: manual entry when not detected or changed
             splashPath: { editing: false, draft: '', error: '', saving: false },
             splashOptionsError: '',
+            sushiPath: { editing: false, draft: '', error: '', saving: false },
+            sushiOptionsError: '',
+            oxilPath: { editing: false, draft: '', error: '', saving: false },
+            oxilOptionsError: '',
             transformersError: '',
             transformersPolling: false,
             latestTransformersPypi: null,
@@ -613,8 +647,7 @@
 
             // ModelScope Downloader state
             downloaderSource: 'hf',
-            msAvailable: false,
-            msInitialized: false,
+            msAvailable: null,
             msRepoId: '',
             msToken: '',
             msDownloading: false,
@@ -971,9 +1004,7 @@
                     if (this.modelsTab === 'uploader' && !this.uploadTokenValidated) {
                         loads.push(this.validateUploadToken());
                     }
-                    if (this.msInitialized && this.msAvailable) {
-                        loads.push(this.loadMSTasks());
-                    }
+                    loads.push(this.msAvailable ? this.loadMSTasks() : this.initMsDownloader());
                     await Promise.all(loads);
                     const hasActive = this.hfTasks.some(t =>
                         t.status === 'pending' || t.status === 'downloading');
@@ -3526,7 +3557,7 @@
             isA8PrefillModel(model) {
                 const type = String(model?.config_model_type || '').toLowerCase().replaceAll('-', '_');
                 // Exact matches: only these validated families have routed-expert A8.
-                return ['qwen4_exp', 'qwen4_moe', 'deepseek_v41', 'minimax_m3', 'minimax_m3_vl', 'muse_glimmer'].includes(type)
+                return ['qwen4_exp', 'qwen4_moe', 'deepseek_v41', 'minimax_m3', 'minimax_m3_vl', 'muse_glimmer', 'mistral_large5'].includes(type)
                     || ['qwen3_5', 'qwen3_6', 'qwen3_8'].some(prefix => type.startsWith(prefix));
             },
 
@@ -4970,6 +5001,31 @@
                             splash_max_concurrent_requests: this.globalSettings.integrations.splash_max_concurrent_requests,
                             splash_strict_thinking: this.globalSettings.integrations.splash_strict_thinking,
                             splash_exact_cached_states: this.globalSettings.integrations.splash_exact_cached_states,
+                            sushi_path: this.globalSettings.integrations.sushi_path,
+                            sushi_ctx_size: this.globalSettings.integrations.sushi_ctx_size,
+                            sushi_kv_quant: this.globalSettings.integrations.sushi_kv_quant,
+                            sushi_mtp: this.globalSettings.integrations.sushi_mtp,
+                            sushi_mtp_head_kv_quant: this.globalSettings.integrations.sushi_mtp_head_kv_quant,
+                            sushi_prefill_chunk: this.globalSettings.integrations.sushi_prefill_chunk,
+                            sushi_max_tokens: this.globalSettings.integrations.sushi_max_tokens,
+                            sushi_temperature: this.globalSettings.integrations.sushi_temperature,
+                            sushi_prefix_cache_disk: this.globalSettings.integrations.sushi_prefix_cache_disk,
+                            sushi_prefix_cache_entries: this.globalSettings.integrations.sushi_prefix_cache_entries,
+                            sushi_prefix_cache_mem: this.globalSettings.integrations.sushi_prefix_cache_mem,
+                            sushi_extra_args: this.globalSettings.integrations.sushi_extra_args,
+                            sushi_ssd_budget_gb: this.globalSettings.integrations.sushi_ssd_budget_gb,
+                            oxil_path: this.globalSettings.integrations.oxil_path,
+                            oxil_kv_quant: this.globalSettings.integrations.oxil_kv_quant,
+                            oxil_memory_ceiling_gib: this.globalSettings.integrations.oxil_memory_ceiling_gib,
+                            oxil_dflash: this.globalSettings.integrations.oxil_dflash,
+                            oxil_dflash_dir: this.globalSettings.integrations.oxil_dflash_dir,
+                            oxil_mtp: this.globalSettings.integrations.oxil_mtp,
+                            oxil_ssd_cache_dir: this.globalSettings.integrations.oxil_ssd_cache_dir,
+                            oxil_no_ssd_cache: this.globalSettings.integrations.oxil_no_ssd_cache,
+                            oxil_ssd_max_gb: this.globalSettings.integrations.oxil_ssd_max_gb,
+                            oxil_max_batch_size: this.globalSettings.integrations.oxil_max_batch_size,
+                            oxil_extra_args: this.globalSettings.integrations.oxil_extra_args,
+                            oxil_auto_install: this.globalSettings.integrations.oxil_auto_install,
                         }),
                     });
                     if (!response.ok) {
@@ -5089,6 +5145,49 @@
                     this.loadModels();
                 }
                 this.splashPath.saving = false;
+            },
+
+            // Generic engine helpers for Sushi/Oxil, mirroring the Splash ones.
+            async saveEngineSize(engine, field, input, minimum) {
+                const previous = this.globalSettings.integrations[field];
+                const value = this.optionalNumber(input.value);
+                let error = '';
+                if (value !== null && !(value >= minimum)) {
+                    error = window.t('settings.integrations.' + engine + '.invalid_size');
+                } else {
+                    this.globalSettings.integrations[field] = value;
+                    error = await this.saveIntegrationSettings();
+                }
+                if (error) {
+                    this.globalSettings.integrations[field] = previous;
+                    input.value = previous ?? '';
+                }
+                this[engine + 'OptionsError'] = error;
+            },
+
+            editEnginePath(engine) {
+                const status = this.globalSettings.external_engines[engine];
+                this[engine + 'Path'].draft = this.globalSettings.integrations[engine + '_path'] || status.path || '';
+                this[engine + 'Path'].error = '';
+                this[engine + 'Path'].editing = true;
+            },
+
+            async applyEnginePath(engine, path) {
+                const field = engine + '_path';
+                this[engine + 'Path'].saving = true;
+                this[engine + 'Path'].error = '';
+                const previous = this.globalSettings.integrations[field];
+                this.globalSettings.integrations[field] = (path || '').trim() || null;
+                const error = await this.saveIntegrationSettings();
+                if (error) {
+                    this.globalSettings.integrations[field] = previous;
+                    this[engine + 'Path'].error = error;
+                } else {
+                    this[engine + 'Path'].editing = false;
+                    await this.loadGlobalSettings();
+                    this.loadModels();
+                }
+                this[engine + 'Path'].saving = false;
             },
 
             get transformersStatus() {
@@ -9813,21 +9912,17 @@
             // =================================================================
 
             async initMsDownloader() {
-                if (this.msInitialized) return;
-                this.msInitialized = true;
+                if (this.msAvailable !== null) return;
                 try {
                     const response = await fetch('/admin/api/ms/status');
                     if (response.ok) {
                         const data = await response.json();
-                        this.msAvailable = data.available === true;
-                    } else {
-                        this.msAvailable = false;
+                        if (typeof data.available === 'boolean') this.msAvailable = data.available;
                     }
                 } catch (err) {
-                    this.msAvailable = false;
                     console.error('Failed to check MS status:', err);
                 }
-                if (this.msAvailable) {
+                if (this.msAvailable !== false) {
                     await this.loadMSTasks();
                 }
             },

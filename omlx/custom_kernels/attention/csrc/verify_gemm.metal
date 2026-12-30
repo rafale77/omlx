@@ -65,7 +65,7 @@ struct DSparkRingBlockLoader {
       const int source_col_base_,
       threadgroup T* dst_,
       ushort simd_group_id [[simdgroup_index_in_threadgroup]],
-      ushort simd_lane_id [[thread_index_in_simdgroup]])
+      ushort simd_lane_id [[thread_index_in_simdgroup]]) thread
       : source(source_),
         indices(indices_),
         source_ld(source_ld_),
@@ -76,7 +76,7 @@ struct DSparkRingBlockLoader {
         bj(vec_size * (thread_idx % TCOLS)),
         dst(dst_ + bi * dst_ld + bj) {}
 
-  METAL_FUNC void load_unsafe() const {
+  METAL_FUNC void load_unsafe() const thread {
     STEEL_PRAGMA_UNROLL
     for (short i = 0; i < BROWS; i += TROWS) {
       const uint physical_row = indices[logical_row_base + bi + i];
@@ -87,7 +87,7 @@ struct DSparkRingBlockLoader {
     }
   }
 
-  METAL_FUNC void next() {
+  METAL_FUNC void next() thread {
     if (transpose_b) {
       source_col_base += BCOLS;
     } else {

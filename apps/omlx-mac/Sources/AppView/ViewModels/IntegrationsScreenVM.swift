@@ -12,6 +12,13 @@ final class IntegrationsScreenVM {
         case splashPath, splashLimits, splashKvFormat, splashActivations
         case splashAnePrefill, splashMaxConcurrentRequests, splashStrictThinking
         case splashExactCachedStates
+        case sushiPath, sushiCtxSize, sushiKvQuant, sushiMtp, sushiMtpHeadKvQuant
+        case sushiPrefillChunk, sushiMaxTokens, sushiTemperature
+        case sushiPrefixCacheDisk, sushiPrefixCacheEntries, sushiPrefixCacheMem
+        case sushiExtraArgs, sushiSsdBudgetGb
+        case oxilPath, oxilKvQuant, oxilMemoryCeilingGb, oxilDflash, oxilDflashDir
+        case oxilMtp, oxilSsdCacheDir, oxilNoSsdCache, oxilSsdMaxGb, oxilMaxBatchSize
+        case oxilExtraArgs, oxilAutoInstall
         case transformersEngineEnabled, latestTransformersEnabled
         case markitdownEnabled, markitdownExposeModel, markitdownMaxFileSize
         case markitdownMaxFiles, markitdownPdfProcessingEngine
@@ -37,7 +44,7 @@ final class IntegrationsScreenVM {
     var dshModel: String = ""
 
     // External engines: Splash
-    private(set) var splash: GlobalSettingsDTO.SplashStatus?
+    private(set) var splash: GlobalSettingsDTO.ExternalEngineStatus?
     /// Path saved in settings; empty when the server detects the launcher.
     private(set) var splashPathSetting: String = ""
     var splashPathDraft: String = ""
@@ -53,6 +60,41 @@ final class IntegrationsScreenVM {
     var splashSparseKvMemoryGb: String = ""
     private var splashLimitsLoaded = ("", "", "")
     var splashMaxConcurrentRequests: String = ""
+
+    // External engines: Sushi
+    private(set) var sushi: GlobalSettingsDTO.ExternalEngineStatus?
+    private(set) var sushiPathSetting: String = ""
+    var sushiPathDraft: String = ""
+    var editingSushiPath = false
+    var sushiCtxSize = ""
+    var sushiKvQuant = "8"
+    var sushiMtp = true
+    var sushiMtpHeadKvQuant = true
+    var sushiPrefillChunk = ""
+    var sushiMaxTokens = ""
+    var sushiTemperature = ""
+    var sushiPrefixCacheDisk = "20GB"
+    var sushiPrefixCacheEntries = ""
+    var sushiPrefixCacheMem = ""
+    var sushiExtraArgs = ""
+    var sushiSsdBudgetGb = ""
+
+    // External engines: Oxil
+    private(set) var oxil: GlobalSettingsDTO.ExternalEngineStatus?
+    private(set) var oxilPathSetting: String = ""
+    var oxilPathDraft: String = ""
+    var editingOxilPath = false
+    var oxilKvQuant = "tq4"
+    var oxilMemoryCeilingGb = ""
+    var oxilDflash = true
+    var oxilDflashDir = ""
+    var oxilMtp = true
+    var oxilSsdCacheDir = ""
+    var oxilNoSsdCache = false
+    var oxilSsdMaxGb = ""
+    var oxilMaxBatchSize = ""
+    var oxilExtraArgs = ""
+    var oxilAutoInstall = false
 
     private(set) var transformers: GlobalSettingsDTO.TransformersStatus?
     var transformersEngineEnabled = false
@@ -278,6 +320,60 @@ final class IntegrationsScreenVM {
         }
     }
 
+    /// Show the path field when no launcher was found or the user edits it.
+    var showsSushiPathField: Bool {
+        editingSushiPath || sushi?.available != true
+    }
+
+    func beginEditingSushiPath() {
+        sushiPathDraft = sushiPathSetting.isEmpty ? (sushi?.path ?? "") : sushiPathSetting
+        editingSushiPath = true
+    }
+
+    func chooseSushiLauncher() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = String(localized: "integrations.sushi.browse.prompt",
+                              defaultValue: "Select",
+                              comment: "NSOpenPanel button label for choosing the Sushi launcher")
+        panel.message = String(localized: "integrations.sushi.browse.message",
+                               defaultValue: "Choose the sushi launcher.",
+                               comment: "NSOpenPanel message for choosing the Sushi launcher")
+        if panel.runModal() == .OK, let url = panel.url {
+            sushiPathDraft = url.path
+        }
+    }
+
+    /// Show the path field when no launcher was found or the user edits it.
+    var showsOxilPathField: Bool {
+        editingOxilPath || oxil?.available != true
+    }
+
+    func beginEditingOxilPath() {
+        oxilPathDraft = oxilPathSetting.isEmpty ? (oxil?.path ?? "") : oxilPathSetting
+        editingOxilPath = true
+    }
+
+    func chooseOxilLauncher() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = true
+        panel.prompt = String(localized: "integrations.oxil.browse.prompt",
+                              defaultValue: "Select",
+                              comment: "NSOpenPanel button label for choosing the Oxil launcher")
+        panel.message = String(localized: "integrations.oxil.browse.message",
+                               defaultValue: "Choose the oxil launcher.",
+                               comment: "NSOpenPanel message for choosing the Oxil launcher")
+        if panel.runModal() == .OK, let url = panel.url {
+            oxilPathDraft = url.path
+        }
+    }
+
     func bind<T: Equatable>(
         _ binding: Binding<T>,
         save: @escaping () -> Void
@@ -326,6 +422,31 @@ final class IntegrationsScreenVM {
                 self.splashLimitsLoaded   = (self.splashMaxMemoryGb, self.splashSsdCacheGb,
                                              self.splashSparseKvMemoryGb)
                 self.splashMaxConcurrentRequests = it.splashMaxConcurrentRequests.map(String.init) ?? ""
+                self.sushiPathSetting      = it.sushiPath ?? ""
+                self.sushiCtxSize        = Self.numberText(it.sushiCtxSize.map { Double($0) })
+                self.sushiKvQuant       = it.sushiKvQuant ?? "8"
+                self.sushiMtp          = it.sushiMtp ?? true
+                self.sushiMtpHeadKvQuant = it.sushiMtpHeadKvQuant ?? true
+                self.sushiPrefillChunk    = Self.numberText(it.sushiPrefillChunk.map { Double($0) })
+                self.sushiMaxTokens      = Self.numberText(it.sushiMaxTokens.map { Double($0) })
+                self.sushiTemperature   = Self.numberText(it.sushiTemperature)
+                self.sushiPrefixCacheDisk  = it.sushiPrefixCacheDisk ?? "20GB"
+                self.sushiPrefixCacheEntries = Self.numberText(it.sushiPrefixCacheEntries.map { Double($0) })
+                self.sushiPrefixCacheMem   = it.sushiPrefixCacheMem ?? ""
+                self.sushiExtraArgs       = it.sushiExtraArgs ?? ""
+                self.sushiSsdBudgetGb      = Self.numberText(it.sushiSsdBudgetGb)
+                self.oxilPathSetting     = it.oxilPath ?? ""
+                self.oxilKvQuant        = it.oxilKvQuant ?? "tq4"
+                self.oxilMemoryCeilingGb   = Self.numberText(it.oxilMemoryCeilingGb.map { Double($0) })
+                self.oxilDflash        = it.oxilDflash ?? true
+                self.oxilDflashDir       = it.oxilDflashDir ?? ""
+                self.oxilMtp          = it.oxilMtp ?? true
+                self.oxilSsdCacheDir     = it.oxilSsdCacheDir ?? ""
+                self.oxilNoSsdCache     = it.oxilNoSsdCache ?? false
+                self.oxilSsdMaxGb         = Self.numberText(it.oxilSsdMaxGb.map { Double($0) })
+                self.oxilMaxBatchSize     = Self.numberText(it.oxilMaxBatchSize.map { Double($0) })
+                self.oxilExtraArgs       = it.oxilExtraArgs ?? ""
+                self.oxilAutoInstall   = it.oxilAutoInstall ?? false
                 self.transformersEngineEnabled = it.transformersEngineEnabled ?? false
                 self.latestTransformersEnabled = it.latestTransformersEnabled ?? false
             }
@@ -350,6 +471,8 @@ final class IntegrationsScreenVM {
             )
             self.webSearchLoaded = webSearch
             self.splash = settings.externalEngines?.splash
+            self.sushi = settings.externalEngines?.sushi
+            self.oxil = settings.externalEngines?.oxil
             self.transformers = settings.externalEngines?.transformers
             if let mcp = settings.mcp {
                 let path = mcp.configPath ?? ""
@@ -422,6 +545,83 @@ final class IntegrationsScreenVM {
             patch.splashMaxMemoryGb = memory
             patch.splashSsdCacheGb = ssd
             patch.splashSparseKvMemoryGb = sparseKv
+        case .sushiPath:
+            patch.sushiPath = Self.trimmed(sushiPathDraft)
+        case .sushiCtxSize:
+            guard let v = Self.intPatch(sushiCtxSize, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiCtxSize = v
+        case .sushiKvQuant:
+            patch.sushiKvQuant = sushiKvQuant
+        case .sushiMtp:
+            patch.sushiMtp = sushiMtp
+        case .sushiMtpHeadKvQuant:
+            patch.sushiMtpHeadKvQuant = sushiMtpHeadKvQuant
+        case .sushiPrefillChunk:
+            guard let v = Self.intPatch(sushiPrefillChunk, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiPrefillChunk = v
+        case .sushiMaxTokens:
+            guard let v = Self.intPatch(sushiMaxTokens, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiMaxTokens = v
+        case .sushiTemperature:
+            guard let v = Self.floatPatch(sushiTemperature, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiTemperature = v
+        case .sushiPrefixCacheDisk:
+            patch.sushiPrefixCacheDisk = sushiPrefixCacheDisk
+        case .sushiPrefixCacheEntries:
+            guard let v = Self.intPatch(sushiPrefixCacheEntries, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiPrefixCacheEntries = v
+        case .sushiPrefixCacheMem:
+            patch.sushiPrefixCacheMem = sushiPrefixCacheMem
+        case .sushiExtraArgs:
+            patch.sushiExtraArgs = sushiExtraArgs
+        case .sushiSsdBudgetGb:
+            guard let v = Self.floatPatch(sushiSsdBudgetGb, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.sushiSsdBudgetGb = v
+        case .oxilPath:
+            patch.oxilPath = Self.trimmed(oxilPathDraft)
+        case .oxilKvQuant:
+            patch.oxilKvQuant = oxilKvQuant
+        case .oxilMemoryCeilingGb:
+            guard let v = Self.intPatch(oxilMemoryCeilingGb, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilMemoryCeilingGb = v
+        case .oxilDflash:
+            patch.oxilDflash = oxilDflash
+        case .oxilDflashDir:
+            patch.oxilDflashDir = oxilDflashDir
+        case .oxilMtp:
+            patch.oxilMtp = oxilMtp
+        case .oxilSsdCacheDir:
+            patch.oxilSsdCacheDir = oxilSsdCacheDir
+        case .oxilNoSsdCache:
+            patch.oxilNoSsdCache = oxilNoSsdCache
+        case .oxilSsdMaxGb:
+            guard let v = Self.intPatch(oxilSsdMaxGb, minimum: 0) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilSsdMaxGb = v
+        case .oxilMaxBatchSize:
+            guard let v = Self.intPatch(oxilMaxBatchSize, minimum: 1) else {
+                self.lastError = Self.numericFieldError; return
+            }
+            patch.oxilMaxBatchSize = v
+        case .oxilExtraArgs:
+            patch.oxilExtraArgs = oxilExtraArgs
+        case .oxilAutoInstall:
+            patch.oxilAutoInstall = oxilAutoInstall
         case .markitdownEnabled:
             guard !isSavingMarkitdownVisibility, markitdownEnabled != markitdownLoaded.enabled else { return }
             patch.markitdownEnabled = markitdownEnabled
@@ -471,6 +671,12 @@ final class IntegrationsScreenVM {
             case .splashPath:
                 self.editingSplashPath = false
                 // Reload for the launcher status the server resolved.
+                await load(client: client)
+            case .sushiPath:
+                self.editingSushiPath = false
+                await load(client: client)
+            case .oxilPath:
+                self.editingOxilPath = false
                 await load(client: client)
             case .splashLimits:
                 self.splashLimitsLoaded = (Self.trimmed(splashMaxMemoryGb), Self.trimmed(splashSsdCacheGb),
@@ -737,6 +943,33 @@ final class IntegrationsScreenVM {
         if value.isEmpty { return .null }
         guard let gigabytes = Int(value), gigabytes >= minimum else { return nil }
         return .value(gigabytes)
+    }
+
+    /// Display text for a numeric engine field; whole numbers lose the ".0".
+    private static func numberText(_ value: Double?) -> String {
+        guard let value else { return "" }
+        return value == value.rounded() ? String(Int(value)) : String(value)
+    }
+
+    private static let numericFieldError = String(
+        localized: "integrations.engine.numeric_field.invalid",
+        defaultValue: "Enter a number, or leave the field empty for automatic.",
+        comment: "Error when an external engine numeric field is not a valid number")
+
+    /// `.null` for an empty field, the value when it parses to at least `minimum`,
+    /// nil when the text is not a number.
+    private static func intPatch(_ text: String, minimum: Int) -> PatchOptionalInt? {
+        let value = trimmed(text)
+        if value.isEmpty { return .null }
+        guard let number = Int(value), number >= minimum else { return nil }
+        return .value(number)
+    }
+
+    private static func floatPatch(_ text: String, minimum: Double) -> PatchOptionalFloat? {
+        let value = trimmed(text)
+        if value.isEmpty { return .null }
+        guard let number = Double(value), number >= minimum else { return nil }
+        return .value(number)
     }
 
     // MARK: - Shell helpers

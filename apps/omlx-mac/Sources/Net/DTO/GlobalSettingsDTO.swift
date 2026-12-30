@@ -27,6 +27,25 @@ extension PatchOptionalInt: Encodable {
     }
 }
 
+/// Explicit-null wrapper for float patch fields (temperature, SSD budget).
+/// Same three-state semantics as `PatchOptionalInt`: `nil` = omit the key,
+/// `.null` = send JSON `null`, `.value(x)` = send the number.
+enum PatchOptionalFloat: Equatable, Sendable {
+    case null, value(Double)
+}
+
+extension PatchOptionalFloat: Encodable {
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case .value(let x):
+            try container.encode(x)
+        }
+    }
+}
+
 struct GlobalSettingsDTO: Codable, Equatable, Sendable {
     let basePath: String?
     let server: ServerSettings
@@ -219,6 +238,33 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
         let splashMaxConcurrentRequests: Int?
         let splashStrictThinking: Bool?
         let splashExactCachedStates: Bool?
+        /// Sushi engine; nil/empty path means the server detects the binary.
+        let sushiPath: String?
+        let sushiCtxSize: Int?
+        let sushiKvQuant: String?
+        let sushiMtp: Bool?
+        let sushiMtpHeadKvQuant: Bool?
+        let sushiPrefillChunk: Int?
+        let sushiMaxTokens: Int?
+        let sushiTemperature: Double?
+        let sushiPrefixCacheDisk: String?
+        let sushiPrefixCacheEntries: Int?
+        let sushiPrefixCacheMem: String?
+        let sushiExtraArgs: String?
+        let sushiSsdBudgetGb: Double?
+        /// Oxil engine; nil/empty path means the server detects the binary.
+        let oxilPath: String?
+        let oxilKvQuant: String?
+        let oxilMemoryCeilingGb: Int?
+        let oxilDflash: Bool?
+        let oxilDflashDir: String?
+        let oxilMtp: Bool?
+        let oxilSsdCacheDir: String?
+        let oxilNoSsdCache: Bool?
+        let oxilSsdMaxGb: Int?
+        let oxilMaxBatchSize: Int?
+        let oxilExtraArgs: String?
+        let oxilAutoInstall: Bool?
         let transformersEngineEnabled: Bool?
         let latestTransformersEnabled: Bool?
     }
@@ -226,8 +272,10 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
     /// Read-only `external_engines` block: the launcher each external engine
     /// would run on this Mac, and the models it serves now.
     struct ExternalEnginesStatus: Codable, Equatable, Sendable {
-        let splash: SplashStatus?
+        let splash: ExternalEngineStatus?
         let transformers: TransformersStatus?
+        let sushi: ExternalEngineStatus?
+        let oxil: ExternalEngineStatus?
     }
 
     struct TransformersStatus: Codable, Equatable, Sendable {
@@ -265,16 +313,18 @@ struct GlobalSettingsDTO: Codable, Equatable, Sendable {
         let newer: Bool
     }
 
-    struct SplashStatus: Codable, Equatable, Sendable {
+    /// Status of a single-process external engine (Splash, Sushi, Oxil): the
+    /// binary oMLX would run, and the models it serves now.
+    struct ExternalEngineStatus: Codable, Equatable, Sendable {
         let available: Bool
         let path: String?
         let autoDetected: Bool?
         let version: String?
         let label: String?
         let reason: String?
-        let models: [SplashModel]?
+        let models: [ExternalEngineModel]?
 
-        struct SplashModel: Codable, Equatable, Sendable {
+        struct ExternalEngineModel: Codable, Equatable, Sendable {
             let id: String
             let memoryBytes: Int?
             let memoryBudgetBytes: Int?
@@ -393,6 +443,37 @@ struct GlobalSettingsPatch: Encodable, Equatable, Sendable {
     var splashMaxConcurrentRequests: PatchOptionalInt? = nil
     var splashStrictThinking: Bool? = nil
     var splashExactCachedStates: Bool? = nil
+
+    // External engines: Sushi. An empty path returns to automatic detection;
+    // `.null` sizes return to automatic sizing.
+    var sushiPath: String? = nil
+    var sushiCtxSize: PatchOptionalInt? = nil
+    var sushiKvQuant: String? = nil
+    var sushiMtp: Bool? = nil
+    var sushiMtpHeadKvQuant: Bool? = nil
+    var sushiPrefillChunk: PatchOptionalInt? = nil
+    var sushiMaxTokens: PatchOptionalInt? = nil
+    var sushiTemperature: PatchOptionalFloat? = nil
+    var sushiPrefixCacheDisk: String? = nil
+    var sushiPrefixCacheEntries: PatchOptionalInt? = nil
+    var sushiPrefixCacheMem: String? = nil
+    var sushiExtraArgs: String? = nil
+    var sushiSsdBudgetGb: PatchOptionalFloat? = nil
+
+    // External engines: Oxil. An empty path returns to automatic detection.
+    var oxilPath: String? = nil
+    var oxilKvQuant: String? = nil
+    var oxilMemoryCeilingGb: PatchOptionalInt? = nil
+    var oxilDflash: Bool? = nil
+    var oxilDflashDir: String? = nil
+    var oxilMtp: Bool? = nil
+    var oxilSsdCacheDir: String? = nil
+    var oxilNoSsdCache: Bool? = nil
+    var oxilSsdMaxGb: PatchOptionalInt? = nil
+    var oxilMaxBatchSize: PatchOptionalInt? = nil
+    var oxilExtraArgs: String? = nil
+    var oxilAutoInstall: Bool? = nil
+
     var transformersEngineEnabled: Bool? = nil
     var latestTransformersEnabled: Bool? = nil
 

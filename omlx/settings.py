@@ -21,6 +21,7 @@ Usage:
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import math
@@ -75,6 +76,53 @@ def resolve_default_base_path() -> Path:
         return Path(raw).expanduser().resolve()
 
     return DEFAULT_BASE_PATH
+
+
+def _broken_symlink(path: Path) -> Path | None:
+    return next(
+        (
+            p
+            for p in (path, *path.parents)
+            if os.path.islink(p) and not os.path.exists(p)
+        ),
+        None,
+    )
+
+
+def resolve_model_dir(path: str | Path) -> Path:
+    """Resolve a model directory, or keep its path if a symlink on it is broken."""
+    path = Path(path).expanduser().absolute()
+    return path if _broken_symlink(path) else path.resolve()
+
+
+def create_model_dir(path: Path) -> bool:
+    """Create a missing model directory and return whether it was created."""
+    if path.exists():
+        return False
+    if link := _broken_symlink(path):
+        raise FileNotFoundError(errno.ENOENT, "Broken symlink", str(link))
+    path.mkdir(parents=True, exist_ok=True)
+    return True
+
+
+def _oxil_models_dir() -> Path | None:
+    """Directory holding Oxil's models, per the global Oxil config's active one.
+
+    The Oxil binary records the model it serves in
+    ``~/.config/oxil/config.json``; its parent is the models directory.
+    """
+    try:
+        config = json.loads(
+            (Path.home() / ".config" / "oxil" / "config.json").read_text()
+        )
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    model_dir = config.get("model_dir")
+    if not model_dir:
+        return None
+    return Path(model_dir).expanduser().parent
 
 
 def get_system_memory() -> int:
@@ -302,9 +350,9 @@ class ModelSettings:
             List of resolved model directory paths.
         """
         if self.model_dirs:
-            return [Path(d).expanduser().resolve() for d in self.model_dirs]
+            return [resolve_model_dir(d) for d in self.model_dirs]
         if self.model_dir:
-            return [Path(self.model_dir).expanduser().resolve()]
+            return [resolve_model_dir(self.model_dir)]
         return [base_path / "models"]
 
     def get_model_dir(self, base_path: Path) -> Path:
@@ -599,6 +647,7 @@ SPLASH_KV_FORMATS = frozenset({"int8", "bf16", "nvfp4"})
 # Activation precisions `splash serve --activations` accepts (Splash 1.6.1+).
 SPLASH_ACTIVATIONS = frozenset({"auto", "bf16"})
 SPLASH_MAX_CONCURRENT_REQUESTS = 64
+OXIL_KV_QUANTS = frozenset({"tq4", "bf16"})
 
 
 @dataclass
@@ -762,6 +811,9 @@ class HuggingFaceSettings:
     endpoint: str = ""  # Empty string = use HF default (https://huggingface.co)
     hf_cache_enabled: bool = True
     token: str = ""
+    unavailable_hf_cache_dir: Path | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -1091,6 +1143,20 @@ class IntegrationSettings:
     sushi_auto_install: bool = True  # download Sushi on first use
     sushi_auto_wired_limit: bool = True  # raise iogpu.wired_limit_mb (admin dialog)
     sushi_scan_models_dir: bool = True  # list ~/.sushi/models alongside oMLX's
+    # Oxil (omlx/engine/oxil.py). None/"" leaves Oxil's own default.
+    oxil_path: str | None = None
+    oxil_kv_quant: str = "tq4"  # "tq4" | "bf16"
+    oxil_memory_ceiling_gib: int | None = None
+    oxil_dflash: bool = True
+    oxil_dflash_dir: str | None = None
+    oxil_mtp: bool = True
+    oxil_ssd_cache_dir: str | None = None
+    oxil_no_ssd_cache: bool = False
+    oxil_ssd_max_gb: int = 12
+    oxil_max_batch_size: int | None = None
+    oxil_extra_args: str = ""  # appended to `oxil-server`, shell-quoted
+    oxil_auto_install: bool = False
+    oxil_scan_models_dir: bool = True  # list the dir holding Oxil's active model
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -1147,6 +1213,19 @@ class IntegrationSettings:
             "sushi_auto_install": self.sushi_auto_install,
             "sushi_auto_wired_limit": self.sushi_auto_wired_limit,
             "sushi_scan_models_dir": self.sushi_scan_models_dir,
+            "oxil_path": self.oxil_path,
+            "oxil_kv_quant": self.oxil_kv_quant,
+            "oxil_memory_ceiling_gib": self.oxil_memory_ceiling_gib,
+            "oxil_dflash": self.oxil_dflash,
+            "oxil_dflash_dir": self.oxil_dflash_dir,
+            "oxil_mtp": self.oxil_mtp,
+            "oxil_ssd_cache_dir": self.oxil_ssd_cache_dir,
+            "oxil_no_ssd_cache": self.oxil_no_ssd_cache,
+            "oxil_ssd_max_gb": self.oxil_ssd_max_gb,
+            "oxil_max_batch_size": self.oxil_max_batch_size,
+            "oxil_extra_args": self.oxil_extra_args,
+            "oxil_auto_install": self.oxil_auto_install,
+            "oxil_scan_models_dir": self.oxil_scan_models_dir,
         }
 
     @classmethod
@@ -1213,6 +1292,19 @@ class IntegrationSettings:
             sushi_auto_install=data.get("sushi_auto_install", True),
             sushi_auto_wired_limit=data.get("sushi_auto_wired_limit", True),
             sushi_scan_models_dir=data.get("sushi_scan_models_dir", True),
+            oxil_path=data.get("oxil_path") or None,
+            oxil_kv_quant=str(data.get("oxil_kv_quant", "tq4")),
+            oxil_memory_ceiling_gib=data.get("oxil_memory_ceiling_gib"),
+            oxil_dflash=data.get("oxil_dflash", True),
+            oxil_dflash_dir=data.get("oxil_dflash_dir") or None,
+            oxil_mtp=data.get("oxil_mtp", True),
+            oxil_ssd_cache_dir=data.get("oxil_ssd_cache_dir") or None,
+            oxil_no_ssd_cache=data.get("oxil_no_ssd_cache", False),
+            oxil_ssd_max_gb=data.get("oxil_ssd_max_gb", 12),
+            oxil_max_batch_size=data.get("oxil_max_batch_size"),
+            oxil_extra_args=data.get("oxil_extra_args", "") or "",
+            oxil_auto_install=data.get("oxil_auto_install", False),
+            oxil_scan_models_dir=data.get("oxil_scan_models_dir", True),
         )
 
 
@@ -1699,10 +1791,10 @@ class GlobalSettings:
     def get_hf_cache_dir(self) -> Path:
         """Return the standard HuggingFace Hub cache directory."""
         if hf_hub_cache := os.getenv("HF_HUB_CACHE"):
-            return Path(hf_hub_cache).expanduser().resolve()
+            return resolve_model_dir(hf_hub_cache)
         if hf_home := os.getenv("HF_HOME"):
-            return (Path(hf_home).expanduser() / "hub").resolve()
-        return (Path.home() / ".cache" / "huggingface" / "hub").resolve()
+            return resolve_model_dir(Path(hf_home) / "hub")
+        return resolve_model_dir(Path.home() / ".cache" / "huggingface" / "hub")
 
     def get_effective_model_dirs(
         self, model_dirs: list[str] | None = None
@@ -1711,15 +1803,23 @@ class GlobalSettings:
         if model_dirs is None:
             configured = self.model.get_model_dirs(self.base_path)
         elif model_dirs:
-            configured = [Path(d).expanduser().resolve() for d in model_dirs]
+            configured = [resolve_model_dir(d) for d in model_dirs]
         else:
             configured = [self.base_path / "models"]
         effective: list[Path] = []
         seen: set[Path] = set()
 
         def add(path: Path, *, require_exists: bool = False) -> None:
-            resolved = path.expanduser().resolve()
-            if require_exists and not resolved.exists():
+            resolved = resolve_model_dir(path)
+            try:
+                if require_exists:
+                    resolved.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                return
+            except OSError as e:
+                if self.huggingface.unavailable_hf_cache_dir != resolved:
+                    logger.warning(f"Hugging Face cache unavailable, skipping: {e}")
+                self.huggingface.unavailable_hf_cache_dir = resolved
                 return
             if resolved in seen:
                 return
@@ -1736,6 +1836,12 @@ class GlobalSettings:
             # Sushi packs downloaded the way Sushi's README says
             # (~/.sushi/models/<org>/<pack>) show up without extra setup.
             add(Path.home() / ".sushi" / "models", require_exists=True)
+        if self.integrations.oxil_scan_models_dir:
+            # Oxil records the model it serves in its own config; that
+            # config's parent is where its downloaded packs live.
+            oxil_dir = _oxil_models_dir()
+            if oxil_dir is not None:
+                add(oxil_dir, require_exists=True)
 
         return effective
 
@@ -1866,15 +1972,14 @@ class GlobalSettings:
         # settings so discovery finds them again after reconnection.
         model_dirs = self.model.get_model_dirs(self.base_path)
         for directory in model_dirs:
-            if not directory.exists():
-                try:
-                    directory.mkdir(parents=True, exist_ok=True)
+            try:
+                if create_model_dir(directory):
                     logger.debug(f"Created directory: {directory}")
-                except OSError as e:
-                    logger.warning(
-                        f"Model directory unavailable, skipping: {directory} ({e})"
-                    )
-                    continue
+            except OSError as e:
+                logger.warning(
+                    f"Model directory unavailable, skipping: {directory} ({e})"
+                )
+                continue
 
             access_error = model_directory_access_error(directory)
             if access_error is not None:
@@ -2159,6 +2264,18 @@ class GlobalSettings:
             self.integrations.sushi_ctx_size <= 0
         ):
             errors.append("sushi_ctx_size must be > 0")
+        if self.integrations.oxil_kv_quant not in OXIL_KV_QUANTS:
+            errors.append(
+                f"oxil_kv_quant must be one of {sorted(OXIL_KV_QUANTS)}"
+            )
+        oxil_memory = self.integrations.oxil_memory_ceiling_gib
+        if oxil_memory is not None and oxil_memory <= 0:
+            errors.append("oxil_memory_ceiling_gib must be > 0")
+        if self.integrations.oxil_ssd_max_gb < 0:
+            errors.append("oxil_ssd_max_gb must be >= 0")
+        oxil_batch = self.integrations.oxil_max_batch_size
+        if oxil_batch is not None and oxil_batch < 1:
+            errors.append("oxil_max_batch_size must be >= 1")
 
         # HuggingFace validation
         if self.huggingface.endpoint:

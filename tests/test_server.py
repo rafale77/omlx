@@ -303,6 +303,46 @@ async def test_chat_stream_prompt_progress_cancel_closes_engine_stream():
     assert engine.closed
 
 
+class _ReasoningChatEngine:
+    tokenizer = None
+
+    async def stream_chat(self, messages, **kwargs):
+        yield GenerationOutput(
+            text="<think>abcdefghijklmno</think>done",
+            new_text="<think>abcdefghijklmno</think>done",
+            prompt_tokens=10,
+            cached_tokens=0,
+            completion_tokens=20,
+            finished=True,
+            finish_reason="stop",
+        )
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_usage_reasoning_tokens_without_tokenizer():
+    from omlx.api.openai_models import ChatCompletionRequest, Message
+    from omlx.server import stream_chat_completion
+
+    request = ChatCompletionRequest(
+        model="model",
+        messages=[Message(role="user", content="hello")],
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+    payloads = []
+    async for chunk in stream_chat_completion(
+        _ReasoningChatEngine(),
+        [{"role": "user", "content": "hello"}],
+        request,
+        response_id="cc-1",
+    ):
+        body = chunk.removeprefix("data: ").strip()
+        if body != "[DONE]":
+            payloads.append(json.loads(body))
+
+    assert payloads[-1]["usage"]["completion_tokens_details"]["reasoning_tokens"] == 3
+
+
 @pytest.mark.asyncio
 async def test_completion_stream_prompt_progress_without_tracker_entry():
     from omlx.api.openai_models import CompletionRequest
@@ -886,6 +926,7 @@ class TestExceptionHandlers:
         [
             (srv.SchedulerQueueFullError(current_depth=32, max_depth=32), 503, None),
             (srv.DistributedInferenceError("rank 1 is down"), 503, None),
+            (srv.DecodeMemoryExceededError("refused"), 503, "decode_memory_exceeded"),
             (RuntimeError("boom"), 500, None),
             (srv._ToolCallGenerationError({"message": "m", "code": "bad"}), 500, "bad"),
         ],
@@ -2183,11 +2224,12 @@ def responses_prompt(monkeypatch):
         stream=False,
         text="Done.",
         mcp_manager=None,
+        model_type="qwen3_5",
         **body,
     ):
         engine = BatchedEngine(model_name="test-model")
         engine._loaded = True
-        engine._model = SimpleNamespace(config=SimpleNamespace(model_type="qwen3_5"))
+        engine._model = SimpleNamespace(config=SimpleNamespace(model_type=model_type))
         engine._tokenizer = _ToolListTokenizer(rejects_mid_system)
         engine.start = AsyncMock()
         engine.preflight_chat = AsyncMock()
@@ -2242,6 +2284,18 @@ def test_leading_additional_tools_render_like_top_level_tools(responses_prompt):
     )
 
     assert leading[:2] == top_level[:2]
+
+
+def test_gemma4_history_drops_whitespace_beside_tool_calls(responses_prompt):
+    user, call, output = _ADDITIONAL_TOOLS_TURN
+    newline = {"role": "assistant", "content": "\n"}
+
+    replayed, _, _ = responses_prompt(
+        [user, newline, call, output], model_type="gemma4"
+    )
+    clean, _, _ = responses_prompt([user, call, output], model_type="gemma4")
+
+    assert replayed == clean
 
 
 @pytest.mark.parametrize("rejects_mid_system", [False, True])

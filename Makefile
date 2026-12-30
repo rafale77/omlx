@@ -47,4 +47,4 @@ web:
 
 # Build a runnable macOS app bundle with freshly compiled native custom kernels.
 app:
-	apps/omlx-mac/Scripts/build.sh release --with-custom-kernel
+	PYTHON_BIN="$(PYTHON)" apps/omlx-mac/Scripts/build.sh release --with-custom-kernel

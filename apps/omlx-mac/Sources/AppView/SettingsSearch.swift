@@ -197,6 +197,34 @@ enum SettingsSearch {
             ("integrations.splash.strict_thinking", "strict thinking reasoning end of sequence"),
             ("integrations.splash.exact_cached_states", "cache state precision int8 restore"),
         ])
+        add(.integrations, ["integrations.section.external_engines"], [("integrations.sushi.binary", "launcher executable path")])
+        add(.integrations, ["integrations.section.external_engines", "integrations.sushi.binary"], [
+            ("integrations.sushi.param.ctx_size", "context window tokens"),
+            ("integrations.sushi.param.kv_quant", "cache quantization precision"),
+            ("integrations.sushi.param.mtp", "multi-token prediction"),
+            ("integrations.sushi.param.mtp_head", "MTP head KV precision"),
+            ("integrations.sushi.param.prefill_chunk", "prefill chunk tokens"),
+            ("integrations.sushi.param.max_tokens", "output length response"),
+            ("integrations.sushi.param.temperature", "sampling randomness"),
+            ("integrations.sushi.param.prefix_cache", "disk storage size"),
+            ("integrations.sushi.param.prefix_cache_entries", "cache count"),
+            ("integrations.sushi.param.prefix_cache_mem", "memory size"),
+            ("integrations.sushi.param.extra_args", "command line arguments"),
+            ("integrations.sushi.param.ssd_budget", "disk storage GB"),
+        ])
+        add(.integrations, ["integrations.section.external_engines"], [("integrations.oxil.binary", "launcher executable path")])
+        add(.integrations, ["integrations.section.external_engines", "integrations.oxil.binary"], [
+            ("integrations.oxil.param.kv_quant", "cache quantization precision"),
+            ("integrations.oxil.param.memory_ceiling", "RAM GB cap"),
+            ("integrations.oxil.param.dflash", "dynamic flash attention"),
+            ("integrations.oxil.param.dflash_dir", "directory path"),
+            ("integrations.oxil.param.mtp", "multi-token prediction"),
+            ("integrations.oxil.param.ssd_cache_dir", "disk storage directory"),
+            ("integrations.oxil.param.no_ssd_cache", "disable storage"),
+            ("integrations.oxil.param.ssd_max_gb", "disk storage GB"),
+            ("integrations.oxil.param.max_batch", "concurrent requests"),
+            ("integrations.oxil.param.extra_args", "command line arguments"),
+        ])
         add(.integrations, ["integrations.websearch.section_label"], [
             ("integrations.websearch.provider", "internet DDGS DuckDuckGo Brave SearXNG"),
             ("integrations.websearch.ddgs_backends", "DDGS custom engines grokipedia mojeek wikipedia yahoo yandex"),

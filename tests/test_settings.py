@@ -1357,12 +1357,40 @@ class TestGlobalSettings:
 
         settings = GlobalSettings(base_path=tmp_path / "omlx")
         settings.model.model_dirs = [str(primary), str(additional)]
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
 
         assert settings.get_effective_model_dirs() == [
             primary.resolve(),
             hf_cache.resolve(),
             additional.resolve(),
         ]
+
+    @pytest.mark.parametrize(
+        ("variable", "cache"), [("HF_HUB_CACHE", "loop"), ("HF_HOME", "loop/hub")]
+    )
+    def test_get_effective_model_dirs_skips_hf_cache_symlink_loop(
+        self, tmp_path, monkeypatch, caplog, variable, cache
+    ):
+        loop = tmp_path / "loop"
+        loop.symlink_to(loop)
+        monkeypatch.delenv("HF_HUB_CACHE", raising=False)
+        monkeypatch.setenv(variable, str(loop))
+        settings = GlobalSettings(base_path=tmp_path / "omlx")
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
+
+        for _ in range(2):
+            assert settings.get_effective_model_dirs() == [
+                (tmp_path / "omlx" / "models").resolve()
+            ]
+
+        assert settings.get_hf_cache_dir() == tmp_path / cache
+        assert [
+            r.levelname
+            for r in caplog.records
+            if "Hugging Face cache unavailable" in r.getMessage()
+        ] == ["WARNING"]
 
     def test_get_effective_model_dirs_skips_disabled_hf_cache(
         self, tmp_path, monkeypatch
@@ -1377,6 +1405,8 @@ class TestGlobalSettings:
         settings = GlobalSettings(base_path=tmp_path / "omlx")
         settings.model.model_dirs = [str(primary)]
         settings.huggingface.hf_cache_enabled = False
+        settings.integrations.sushi_scan_models_dir = False
+        settings.integrations.oxil_scan_models_dir = False
 
         assert settings.get_effective_model_dirs() == [primary.resolve()]
 

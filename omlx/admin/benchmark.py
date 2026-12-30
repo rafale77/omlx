@@ -1661,6 +1661,8 @@ class _ChatBenchmark:
         return None
 
     def prompt(self, target_tokens: int) -> str:
+        if self.tokenizer is None:
+            return _generate_external_prompt(target_tokens, self.context_profile)
         spec = BENCHMARK_CONTEXT_PROFILES[self.context_profile]
         corpus = _load_bench_corpus(self.context_profile)
         target_chars = max(round(target_tokens * spec.chars_per_token * 2), 1)
@@ -2316,20 +2318,21 @@ async def run_benchmark(run: BenchmarkRun, engine_pool: Any) -> None:
         tokenizer = engine.tokenizer
         prompts: dict[int, list[int]] = {}
         single_prompt_lengths = _single_prompt_lengths(request)
-        for pp_len in single_prompt_lengths:
-            prompts[pp_len] = _generate_prompt(
-                tokenizer,
-                pp_len,
-                request.context_profile,
-            )
+        if chat is None:
+            for pp_len in single_prompt_lengths:
+                prompts[pp_len] = _generate_prompt(
+                    tokenizer,
+                    pp_len,
+                    request.context_profile,
+                )
 
-        # Ensure pp1024 prompt exists for batch tests
-        if request.batch_sizes and 1024 not in prompts:
-            prompts[1024] = _generate_prompt(
-                tokenizer,
-                1024,
-                request.context_profile,
-            )
+            # Ensure pp1024 prompt exists for batch tests
+            if request.batch_sizes and 1024 not in prompts:
+                prompts[1024] = _generate_prompt(
+                    tokenizer,
+                    1024,
+                    request.context_profile,
+                )
 
         # Warmup: run a short request to trigger JIT compilation,
         # Metal shader compilation, and KV cache initialization.
@@ -2694,15 +2697,16 @@ async def run_benchmark(run: BenchmarkRun, engine_pool: Any) -> None:
             return
 
         if chat is not None:
-            # Splash runs measure a different engine; keep them out of the
-            # oMLX community leaderboard.
+            engine_id = getattr(engine, "external_engine_id", "splash")
+            if not isinstance(engine_id, str):
+                engine_id = "splash"
             run.upload_state["phase"] = "skipped"
-            run.upload_state["skipped_reason"] = "splash"
+            run.upload_state["skipped_reason"] = engine_id
             await _send_event(
                 run,
                 {
                     "type": "upload_skipped",
-                    "reason": "splash",
+                    "reason": engine_id,
                     "features": run.feature_flags,
                 },
             )

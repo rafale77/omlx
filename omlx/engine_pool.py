@@ -20,6 +20,7 @@ import json
 import logging
 import shlex
 import time
+import traceback
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -72,6 +73,15 @@ from .engine.sushi import (
     sushi_memory_estimate,
     wired_limit_target_mb,
 )
+from .engine.oxil import (
+    OxilEngine,
+    OxilOptions,
+    OxilTarget,
+    find_oxil_binary,
+    oxil_memory_estimate,
+    oxil_native_params,
+    resolve_oxil_target,
+)
 from .engine.tts import TTSEngine
 from .engine.vlm import OCR_MODEL_GENERATION_DEFAULTS, VLMBatchedEngine
 from .engine_core import get_mlx_executor, shutdown_mlx_executor
@@ -95,6 +105,7 @@ from .model_discovery import (
     is_realtime_stt_model,
     sushi_mistral5_params,
 )
+from .custom_kernels.nax import is_nax_available
 from .custom_kernels.quant_matmul import fast as quant_fast
 from .model_settings import (
     InitialSettingsResult,
@@ -117,6 +128,7 @@ from .patches.inkling2.dspark import (
     load_inkling2_dspark_drafter,
 )
 from .patches.minimax_m3_dspark import bundled_dspark_path, load_minimax_dspark_drafter
+from .patches.mistral_large5.compact_estimate import compaction_saving_bytes
 from .patches.qwen35_yarn import yarn_factor
 from .prefill_helper.adapters import adapter_for_model as prefill_stage_adapter
 from .prefill_helper.lending import lending_note
@@ -365,6 +377,19 @@ def _set_decode_cap(scheduler: object, value: int) -> None:
         generator.completion_batch_size = max(value, generator.prefill_batch_size)
     except Exception:
         logger.warning("Live decode cap update failed", exc_info=True)
+
+
+def _clear_traceback_locals(exc: BaseException) -> None:
+    pending: list[BaseException | None] = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is not None and id(current) not in seen:
+            seen.add(id(current))
+            traceback.clear_frames(current.__traceback__)
+            if isinstance(current, AttributeError):
+                current.obj = None
+            pending += (current.__cause__, current.__context__)
 
 
 @dataclass
@@ -638,6 +663,18 @@ class EnginePool:
             else entry.estimated_size
         )
 
+    @staticmethod
+    def _mistral5_compaction_saving(
+        entry: EngineEntry, runtime_settings: object
+    ) -> int:
+        if (
+            entry.config_model_type != "mistral_large5"
+            or getattr(runtime_settings, "moe_expert_offload_enabled", False)
+            or not is_nax_available()
+        ):
+            return 0
+        return compaction_saving_bytes(entry.model_path)
+
     def _entry_runtime_resident_size(
         self,
         entry: EngineEntry,
@@ -657,9 +694,13 @@ class EnginePool:
         if self._distributed_deployment_for_entry(entry) is not None:
             return base
         engine_id = self.external_engine_id(entry.model_id, runtime_settings)
+        if engine_id == "splash" and gguf.is_nemochonk(entry.config_model_type):
+            return entry.estimated_size
         if engine_id == "sushi":
             # Sushi plans its own memory; count weights + KV for its window.
             return self._sushi_wanted_bytes(entry)
+        if engine_id == "oxil":
+            return self._oxil_wanted_bytes(entry)
         if engine_id:
             # Splash plans its own budget; none of the MLX reservations apply.
             target, _ = self.splash_target(entry.model_id, runtime_settings)
@@ -705,6 +746,15 @@ class EnginePool:
             and getattr(runtime_settings, "skip_vision_encoder", False)
         ):
             base = min(base, entry.text_only_size)
+        saved = self._mistral5_compaction_saving(entry, runtime_settings)
+        if saved:
+            if log_decision:
+                logger.info(
+                    "Expert compaction takes %s off the projected memory for %s",
+                    format_size(saved),
+                    entry.model_id,
+                )
+            base -= saved
         extra = _qwen35_cpu_share_estimated_bytes(entry.model_path, runtime_settings)
         if extra is None:
             # An enabled CPU path with unreadable geometry must not silently
@@ -2138,6 +2188,7 @@ class EnginePool:
             and (
                 (model_path / "config.json").exists()
                 or sushi_mistral5_params(model_path) is not None
+                or oxil_native_params(model_path) is not None
             )
             and (source is None or Path(source).exists())
         ):
@@ -2477,8 +2528,8 @@ class EnginePool:
     async def _fit_splash_context(
         self, entry: EngineEntry, model_settings: object | None, engine: SplashEngine
     ) -> None:
-        if isinstance(engine, SushiEngine):
-            return  # Sushi sizes its own context; it has no Splash target
+        if isinstance(engine, (SushiEngine, OxilEngine)):
+            return  # External engines size their own context; no Splash target
         if get_global_settings().integrations.splash_max_memory_gb:
             return
         target, _ = self.splash_target(entry.model_id, model_settings)
@@ -2516,6 +2567,10 @@ class EnginePool:
             await asyncio.to_thread(
                 find_sushi_binary, get_global_settings().integrations.sushi_path
             )
+        elif engine_id == "oxil":
+            await asyncio.to_thread(
+                find_oxil_binary, get_global_settings().integrations.oxil_path
+            )
         elif engine_id:
             await asyncio.to_thread(
                 find_splash_binary, get_global_settings().integrations.splash_path
@@ -2552,7 +2607,15 @@ class EnginePool:
             return None
         if self._is_sushi_pack(entry):
             return "sushi"
+        if oxil_native_params(entry.model_path) is not None:
+            return "oxil"
         if entry.model_format == "gguf":
+            for candidate in ("splash", "oxil"):
+                target, _ = self.external_engine_target(
+                    candidate, model_id, model_settings
+                )
+                if target is not None:
+                    return candidate
             return next(iter(EXTERNAL_ENGINES))
         return None
 
@@ -2579,6 +2642,8 @@ class EnginePool:
         """
         if engine_id == "sushi":
             return self.sushi_target(model_id, engine_type)
+        if engine_id == "oxil":
+            return self.oxil_target(model_id, engine_type)
         return self.splash_target(model_id, model_settings, engine_type)
 
     def sushi_target(
@@ -2690,6 +2755,90 @@ class EnginePool:
             memory_budget_bytes=wanted,
         )
 
+    def oxil_target(
+        self, model_id: str, engine_type: str | None = None
+    ) -> tuple[OxilTarget | None, str]:
+        """Whether Oxil can serve ``model_id``, and with what; else why not."""
+        entry = self._entries.get(model_id)
+        if entry is None:
+            return None, f"Model '{model_id}' not found"
+        if (engine_type or entry.engine_type) not in ("batched", "vlm"):
+            return None, "Oxil serves language models only"
+        integrations = get_global_settings().integrations
+        return resolve_oxil_target(
+            entry.model_path,
+            integrations.oxil_path,
+            auto_install=bool(integrations.oxil_auto_install),
+        )
+
+    @staticmethod
+    def _oxil_options() -> OxilOptions:
+        i = get_global_settings().integrations
+        return OxilOptions(
+            kv_quant=str(i.oxil_kv_quant or "tq4"),
+            memory_ceiling_gib=i.oxil_memory_ceiling_gib,
+            dflash=bool(i.oxil_dflash),
+            dflash_dir=(
+                Path(i.oxil_dflash_dir).expanduser() if i.oxil_dflash_dir else None
+            ),
+            mtp=bool(i.oxil_mtp),
+            ssd_cache_dir=(
+                Path(i.oxil_ssd_cache_dir).expanduser()
+                if i.oxil_ssd_cache_dir
+                else None
+            ),
+            no_ssd_cache=bool(i.oxil_no_ssd_cache),
+            ssd_max_gb=i.oxil_ssd_max_gb,
+            max_batch_size=i.oxil_max_batch_size,
+            extra_args=shlex.split(i.oxil_extra_args or ""),
+            auto_install=bool(i.oxil_auto_install),
+        )
+
+    def _oxil_wanted_bytes(self, entry: EngineEntry) -> int:
+        options = self._oxil_options()
+        if options.memory_ceiling_gib is not None:
+            return int(options.memory_ceiling_gib * 1024**3)
+        return oxil_memory_estimate(
+            entry.model_path,
+            kv_quant=options.kv_quant,
+            draft_path=options.dflash_dir if options.dflash else None,
+        )
+
+    def _oxil_engine_for(self, entry: EngineEntry) -> OxilEngine:
+        target, reason = self.oxil_target(entry.model_id)
+        if target is None:
+            raise ModelLoadingError(
+                entry.model_id, f"Oxil cannot serve '{entry.model_id}': {reason}"
+            )
+        wanted = self._oxil_wanted_bytes(entry)
+        limit = self._splash_admission_target()
+        if limit > 0 and wanted > limit - self._current_model_memory:
+            raise ModelLoadingError(
+                entry.model_id,
+                f"Oxil needs about {wanted / 1024**3:.1f} GiB for "
+                f"'{entry.model_id}' (weights + KV for its context), more than "
+                "the oMLX memory limit leaves; lower oxil_memory_ceiling_gib "
+                "or oxil_kv_quant, or unload other models",
+            )
+        logger.info(
+            "Serving %s through Oxil %s",
+            entry.model_id,
+            (
+                f"{target.binary.version} ({target.binary.path})"
+                if target.binary
+                else "(installing on first load)"
+            ),
+        )
+        settings = get_global_settings()
+        return OxilEngine(
+            model_name=entry.model_path,
+            model_id=entry.model_id,
+            target=target,
+            log_dir=settings.logging.get_log_dir(settings.base_path) / "oxil",
+            options=self._oxil_options(),
+            memory_budget_bytes=wanted,
+        )
+
     def _selected_splash_target(
         self,
         entry: EngineEntry,
@@ -2713,8 +2862,8 @@ class EnginePool:
                 entry.model_id,
                 f"{EXTERNAL_ENGINES[engine_id]} serves language models only",
             )
-        if engine_id == "sushi":
-            # Sushi has no Splash target; _external_engine_for builds it.
+        if engine_id in ("sushi", "oxil"):
+            # Sushi and Oxil have no Splash target; their builders handle them.
             return None
         target, reason = self.splash_target(entry.model_id, model_settings)
         if target is None:
@@ -2750,10 +2899,13 @@ class EnginePool:
         effective_type: str,
     ) -> SplashEngine | None:
         """The external engine the model's settings select, else None."""
-        if self.external_engine_id(entry.model_id, model_settings) == "sushi":
+        engine_id = self.external_engine_id(entry.model_id, model_settings)
+        if engine_id in ("sushi", "oxil"):
             # Raises for a non-language model, like the Splash path.
             self._selected_splash_target(entry, model_settings, effective_type)
-            return self._sushi_engine_for(entry)
+            if engine_id == "sushi":
+                return self._sushi_engine_for(entry)
+            return self._oxil_engine_for(entry)
         target = self._selected_splash_target(entry, model_settings, effective_type)
         if target is None:
             return None
@@ -2794,7 +2946,11 @@ class EnginePool:
         requested_context = getattr(model_settings, "max_context_window", None)
         if requested_context:
             requested_context = min(requested_context, target.max_context)
-        budget = self._splash_memory_budget(entry, model_settings, target)
+        if gguf.is_nemochonk(entry.config_model_type):
+            requested_context = None
+            budget = 0
+        else:
+            budget = self._splash_memory_budget(entry, model_settings, target)
         kv_format = target.kv_format_for(integrations.splash_kv_format)
         if requested_context and budget < splash_memory_estimate(
             entry.model_path,
@@ -2901,6 +3057,10 @@ class EnginePool:
                 model_id,
                 f"Model '{model_id}' did not return a loaded engine.",
             )
+        if isinstance(engine, SplashEngine):
+            # External engines estimate token counts when the checkpoint has
+            # no Hugging Face tokenizer files, so they load without one.
+            return
         llm_engine_types = [BaseEngine]
         if isinstance(VLMBatchedEngine, type):
             llm_engine_types.append(VLMBatchedEngine)
@@ -3399,6 +3559,9 @@ class EnginePool:
             # in-process footprint, so report why Splash cannot serve first.
             self._selected_splash_target(entry, load_settings, entry.engine_type)
             self._uses_transformers(entry, load_settings, entry.engine_type)
+            await asyncio.to_thread(
+                self._mistral5_compaction_saving, entry, load_settings
+            )
             admission_size = self._entry_runtime_resident_size(
                 entry,
                 load_settings,
@@ -4927,7 +5090,7 @@ class EnginePool:
                         f"{version}; turning off Use latest transformers in Settings "
                         "> Integrations and restarting the server may fix this"
                     ) from start_error
-                if hy4_engram_on_ssd or transformers:
+                if hy4_engram_on_ssd or transformers or deployment is not None:
                     raise
                 if force_lm and entry.engine_type == "vlm":
                     # force_lm created a BatchedEngine but mlx-lm can't
@@ -4941,6 +5104,8 @@ class EnginePool:
                         await engine.stop()
                     except Exception:
                         pass
+                    engine = None
+                    _clear_traceback_locals(start_error)
                     gc.collect()
                     loop = asyncio.get_running_loop()
                     await loop.run_in_executor(
@@ -4977,6 +5142,8 @@ class EnginePool:
                         await engine.stop()
                     except Exception:
                         pass
+                    engine = None
+                    _clear_traceback_locals(start_error)
                     gc.collect()
                     loop = asyncio.get_running_loop()
                     await loop.run_in_executor(
